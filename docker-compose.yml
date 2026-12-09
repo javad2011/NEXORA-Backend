@@ -1,0 +1,64 @@
+name: nexora-backend
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: nexora
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in your .env file}
+      POSTGRES_DB: nexora
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - nexora-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U nexora -d nexora"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  db-test:
+    image: postgres:16-alpine
+    profiles: ["test"]
+    environment:
+      POSTGRES_USER: nexora
+      POSTGRES_DB: nexora_test
+      POSTGRES_HOST_AUTH_METHOD: trust
+    ports:
+      - "127.0.0.1:5433:5432"
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U nexora -d nexora_test"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  migrate:
+    build: .
+    profiles: ["tools"]
+    command: ["node", "dist/db/migrate.js"]
+    env_file: .env
+    environment:
+      DATABASE_URL: postgres://nexora:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in your .env file}@db:5432/nexora
+      DATABASE_SSL: "false"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  api:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATABASE_URL: postgres://nexora:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in your .env file}@db:5432/nexora
+      DATABASE_SSL: "false"
+      NODE_ENV: production
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  nexora-db-data:

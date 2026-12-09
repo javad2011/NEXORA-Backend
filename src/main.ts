@@ -1,0 +1,48 @@
+import { buildApp } from './app.js';
+import { loadEnv } from './config/env.js';
+import type { Env } from './config/env.js';
+import { createDatabase } from './db/client.js';
+import { assertSchemaUpToDate, resolveMigrationsDir } from './db/schema-check.js';
+
+function readEnvOrExit(): Env {
+  try {
+    return loadEnv();
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : error);
+    process.exit(1);
+  }
+}
+
+async function main(): Promise<void> {
+  const env = readEnvOrExit();
+  const database = createDatabase(env);
+  const app = await buildApp({ env, database });
+
+  try {
+    await assertSchemaUpToDate(database.pool, resolveMigrationsDir(env));
+  } catch (error) {
+    app.log.fatal({ err: error }, 'Schema check failed');
+    await app.close();
+    process.exit(1);
+  }
+
+  let shuttingDown = false;
+  const shutdown = async (signal: string): Promise<void> => {
+    if (shuttingDown) {
+      return;
+    }
+    shuttingDown = true;
+    app.log.info({ signal }, 'Shutting down');
+    await app.close();
+    process.exit(0);
+  };
+  process.on('SIGINT', () => void shutdown('SIGINT'));
+  process.on('SIGTERM', () => void shutdown('SIGTERM'));
+
+  await app.listen({ host: env.HOST, port: env.PORT });
+}
+
+main().catch((error: unknown) => {
+  console.error(error instanceof Error ? error.message : error);
+  process.exit(1);
+});
