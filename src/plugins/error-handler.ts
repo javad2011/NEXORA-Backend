@@ -28,7 +28,7 @@ export function registerErrorHandlers(app: FastifyInstance): void {
         : 500;
     if (statusCode >= 400 && statusCode < 500) {
       return reply.status(statusCode).send({
-        error: { code: statusCode === 429 ? 'rate_limited' : 'bad_request', message: error instanceof Error ? error.message : 'Bad request' },
+        error: { code: statusCode === 429 ? 'rate_limited' : 'bad_request', message: 'Bad request' },
       });
     }
 

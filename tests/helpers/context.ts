@@ -37,7 +37,7 @@ export interface TestContext {
 
 export async function resetDatabase(database: DatabaseHandle): Promise<void> {
   await database.pool.query(
-    'TRUNCATE audit_logs, totp_recovery_codes, refresh_tokens, bootstrap_state, owners RESTART IDENTITY CASCADE',
+    'TRUNCATE audit_logs, device_pairings, devices, totp_recovery_codes, refresh_tokens, bootstrap_state, owners RESTART IDENTITY CASCADE',
   );
 }
 

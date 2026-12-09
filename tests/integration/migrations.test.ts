@@ -20,7 +20,15 @@ describe('migrations', () => {
       "select table_name from information_schema.tables where table_schema = 'public' order by table_name",
     );
     const names = tables.rows.map((row) => row.table_name);
-    for (const expected of ['audit_logs', 'bootstrap_state', 'owners', 'refresh_tokens', 'totp_recovery_codes']) {
+    for (const expected of [
+      'audit_logs',
+      'bootstrap_state',
+      'device_pairings',
+      'devices',
+      'owners',
+      'refresh_tokens',
+      'totp_recovery_codes',
+    ]) {
       expect(names).toContain(expected);
     }
   });

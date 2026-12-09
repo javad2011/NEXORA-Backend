@@ -68,6 +68,45 @@ export const bootstrapState = pgTable('bootstrap_state', {
   completedAt: timestamp('completed_at', { withTimezone: true }).notNull().defaultNow(),
 });
 
+export const devices = pgTable(
+  'devices',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    ownerId: uuid('owner_id')
+      .notNull()
+      .references(() => owners.id, { onDelete: 'cascade' }),
+    deviceUid: text('device_uid').notNull(),
+    name: text('name').notNull(),
+    platform: text('platform').notNull().default('unknown'),
+    status: text('status').notNull().default('active'),
+    credentialHash: text('credential_hash'),
+    lastSeenAt: timestamp('last_seen_at', { withTimezone: true }),
+    pairedAt: timestamp('paired_at', { withTimezone: true }).notNull().defaultNow(),
+    revokedAt: timestamp('revoked_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex('devices_owner_device_uid_idx').on(table.ownerId, table.deviceUid),
+    index('devices_owner_id_idx').on(table.ownerId),
+  ],
+);
+
+export const devicePairings = pgTable(
+  'device_pairings',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    ownerId: uuid('owner_id')
+      .notNull()
+      .references(() => owners.id, { onDelete: 'cascade' }),
+    codeHash: text('code_hash').notNull().unique(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    consumedAt: timestamp('consumed_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index('device_pairings_owner_id_idx').on(table.ownerId)],
+);
+
 export const auditLogs = pgTable(
   'audit_logs',
   {

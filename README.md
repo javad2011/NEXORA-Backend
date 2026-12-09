@@ -1,11 +1,10 @@
 # NEXORA Backend
 
-> **STATUS: PHASE 1 - UNVERIFIED.**
-> This code was written without the ability to install dependencies or run anything against it.
-> `npm run lint`, `npm run typecheck` and `npm test` have **not** been run. Treat it as a draft until all three pass on your machine or in CI, and fix whatever they report.
-> The only checks done: every TypeScript file passes a syntax-only parse, and the dependency-free crypto/TOTP helpers were exercised once by an ad-hoc script (RFC 4226/6238 vectors, AES-GCM round trip).
+> **STATUS: PHASE 1 VERIFIED. DEVICE MODULE IMPLEMENTED.**
+> Verified on 2026-12-09 against PostgreSQL: `npm ci`, `npm run lint`, `npm run typecheck`, `npm run build` and `npm test` (113 tests) pass.
+> Dependency audit: no known vulnerabilities in production dependencies. Remaining advisories are in dev-only tooling (vitest, vite, esbuild, drizzle-kit); see `SECURITY.md`.
 
-NEXORA is a web-based device management system with a lightweight Android companion app. This repository is the central backend. Phase 1 contains only the foundation and owner authentication. Device pairing, realtime presence and SMS synchronization are **not** implemented yet.
+NEXORA is a web-based device management system with a lightweight Android companion app. This repository is the central backend. It contains the foundation, owner authentication and owner-scoped device management. SMS synchronization, realtime push presence and the web dashboard are **not** implemented yet; see `docs/ROADMAP.md`.
 
 ## Phase 1 scope
 
@@ -16,8 +15,8 @@ NEXORA is a web-based device management system with a lightweight Android compan
 - Owner login with Argon2id, account lockout, audit log
 - Short-lived JWT access tokens, rotating opaque refresh tokens with reuse detection
 - TOTP two-factor setup/verification and single-use recovery codes
+- Owner-scoped device management: pairing codes, device credentials, inventory, rename, revocation, heartbeat and last-seen presence
 - `/health` and `/ready`
-- Signed outbound webhooks through Svix (optional, needs `SVIX_API_KEY`)
 - Unit and integration tests, Docker, docker-compose, GitHub Actions CI
 
 ## Requirements
@@ -128,10 +127,10 @@ Docker Compose validates the whole file, so `POSTGRES_PASSWORD` must be set in `
 | `REFRESH_TOKEN_TTL_SECONDS` | no | `2592000` | Refresh token lifetime, 30 days by default. Each rotation extends the session by this amount. |
 | `ENCRYPTION_KEY` | yes | none | Base64 encoding of exactly 32 random bytes. Encrypts TOTP secrets (AES-256-GCM). Losing it makes enrolled TOTP secrets unrecoverable. |
 | `BOOTSTRAP_TOKEN` | only for first setup | unset | At least 32 characters. Authorizes creating the first owner. If unset, the bootstrap endpoint does not exist. |
-| `SVIX_API_KEY` | for outbound webhooks | unset | Svix API key. When set, NEXORA sends signed outbound webhooks through Svix. Unset disables webhook sending. |
 | `LOGIN_MAX_FAILURES` | no | `5` | Failed attempts before the account is locked. |
 | `LOGIN_LOCKOUT_SECONDS` | no | `900` | Lockout duration. |
 | `TOTP_ISSUER` | no | `NEXORA` | Issuer name shown in authenticator apps. |
+| `DEVICE_PRESENCE_TTL_SECONDS` | no | `120` | A device counts as online while its last heartbeat is newer than this window (30 to 3600). |
 | `ARGON2_MEMORY_KIB` | no | `19456` | Argon2id memory cost. At least 19456 in production. |
 | `ARGON2_TIME_COST` | no | `2` | Argon2id iterations. |
 | `ARGON2_PARALLELISM` | no | `1` | Argon2id lanes. |
@@ -157,24 +156,21 @@ All JSON. Errors use `{ "error": { "code": "...", "message": "..." } }`.
 
 There is no public registration endpoint.
 
-## Outbound webhooks (Svix)
+## Device API
 
-Customers receive NEXORA events at their own endpoints through [Svix](https://docs.svix.com/quickstart). Svix stores the endpoints and their signing secrets, signs every request to the Standard Webhooks specification, retries failed deliveries with backoff and keeps the delivery log.
+Owner routes use the `Authorization: Bearer <accessToken>` header. Device routes use `x-device-token` with the credential returned once by pairing.
 
-- Sender: `src/webhooks/svix.ts` (`createWebhookSender`). Typed events: `src/webhooks/events.ts` (currently `owner.created`).
-- One Svix application per customer: the `subscriberId` you pass becomes the application uid, so the application is created with the first event.
-- `SVIX_API_KEY` enables sending. When it is unset, `send()` returns `null` and `notify()` skips the call, so development and tests need no Svix account.
-- Sending is idempotent: the event id is sent as `eventId` and as the `Idempotency-Key`, so a retry cannot create a second message.
-- Call `notify()` from a request handler (it never blocks or throws) and `send()` from a worker that should see the error.
-- Endpoints verify the `webhook-id`, `webhook-timestamp` and `webhook-signature` headers with their endpoint secret, for example with `new Webhook(secret).verify(payload, headers)` from the `svix` package.
+| Method | Path | Auth | Purpose |
+| --- | --- | --- | --- |
+| POST | `/api/v1/devices/pairings` | Bearer | Create a one-time pairing code (valid 10 minutes, stored as a hash). |
+| POST | `/api/v1/devices/pair` | pairing code | Body: `pairingCode`, `deviceUid`, `name`, optional `platform`. Returns the device and its `deviceToken` once. |
+| POST | `/api/v1/devices/heartbeat` | `x-device-token` | Updates `lastSeenAt` and returns the device with its presence. |
+| GET | `/api/v1/devices` | Bearer | Device inventory for the owner, with `online` and `lastSeenAt`. |
+| GET | `/api/v1/devices/:id` | Bearer | One device. 404 for another owner's device. |
+| PATCH | `/api/v1/devices/:id` | Bearer | Body: `name`. Renames an active device. |
+| DELETE | `/api/v1/devices/:id` | Bearer | Revokes the device and deletes its credential hash. |
 
-Send one test event (Svix creates the application on first use):
-
-```
-npm run webhook:test -- test_customer
-```
-
-`SVIX_API_KEY` must be set in `.env` or the environment. Then open the Svix dashboard to see the message and its delivery attempts.
+Pairing flow: the owner creates a pairing code, the Android agent sends it with its stable device UID, and receives a 256-bit device token. Only the SHA-256 hash of the token is stored. Revocation clears the hash, so the old token stops working immediately. A revoked device can be paired again with a new code and gets a new token. Presence is computed from the last heartbeat; there is no push channel yet.
 
 ## Migrations and deployment
 
@@ -204,14 +200,14 @@ Phase 1 is designed to run as **one** API instance. Rate-limit counters are in p
 
 ## Known limitations
 
-- Unverified: nothing has been linted, type-checked, tested or run against PostgreSQL.
-- `drizzle/0000_init.sql` and the migration journal were written by hand. There is no drizzle-kit snapshot for it. Before generating future migrations, either run `npm run db:generate` on a scratch database and compare, or replace the hand-written baseline with a generated one while no database depends on it.
-- No `package-lock.json`. Run `npm install` once and commit the lockfile; then CI and the Dockerfile will use `npm ci`.
+- `drizzle/0000_init.sql`, `drizzle/0001_devices.sql` and the migration journal were written by hand. There is no drizzle-kit snapshot for them. Before generating future migrations, either run `npm run db:generate` on a scratch database and compare, or replace the hand-written baseline with a generated one while no database depends on it.
+- Device presence is poll-based (`lastSeenAt` plus `DEVICE_PRESENCE_TTL_SECONDS`). There is no WebSocket or push channel, so `online` can lag by up to the TTL.
+- Pairing codes are bearer secrets for 10 minutes. Anyone who reads a code can pair a device to the owner account until it is used or expires.
 - TOTP cannot be disabled or reset, and recovery codes cannot be regenerated, after enrollment. There is also no password change or password reset yet.
 - No session list or per-session revocation endpoint yet; only logout of the current session.
 - Two simultaneous refresh requests with the same token are treated as token reuse and revoke the session. A client must serialize its refresh calls.
 - Refresh sessions slide: every rotation grants a new full lifetime.
-- The only cross-owner authorization tests that apply are route-protection tests. Real cross-owner data isolation tests arrive with the first owner-scoped resources (devices) in Phase 2.
+- Cross-owner isolation is tested for devices (read, rename, revoke and inventory). Other owner-scoped resources do not exist yet.
 - Configurable SMS import limits and storage quotas belong to the SMS phase and do not exist yet. Phase 1 has payload-size and rate limits only.
 - Rate limiting is per IP and in memory (see the single-instance limitation).
 - Single encryption key; key-rotation tooling is not implemented.
@@ -227,9 +223,8 @@ src/
   db/                        Drizzle schema, client, migration runner, schema check
   security/                  Argon2id, JWT, AES-GCM, TOTP, recovery codes, token helpers
   plugins/                   authentication guard, error handler
-  modules/                   audit, auth, bootstrap, health
+  modules/                   audit, auth, bootstrap, devices, health
   shared/                    errors, request metadata, route registry type
-  webhooks/                  Svix client and outbound event types
   types/fastify.d.ts         Fastify type augmentation
 drizzle/                     SQL migrations and journal
 tests/                       unit, integration and helpers

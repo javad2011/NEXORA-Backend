@@ -1,14 +1,20 @@
 import { z } from 'zod';
 
-const booleanString = z.enum(['true', 'false']).transform((value) => value === 'true');
+const booleanString = z
+  .enum(['true', 'false'])
+  .default('false')
+  .transform((value) => value === 'true');
 
 const databaseShape = {
   DATABASE_URL: z
     .string()
     .url()
     .refine((value) => /^postgres(ql)?:\/\//u.test(value), 'must start with postgres:// or postgresql://'),
-  DATABASE_SSL: booleanString.default('false'),
-  DATABASE_SSL_REJECT_UNAUTHORIZED: booleanString.default('true'),
+  DATABASE_SSL: booleanString,
+  DATABASE_SSL_REJECT_UNAUTHORIZED: z
+    .enum(['true', 'false'])
+    .default('true')
+    .transform((value) => value === 'true'),
   DATABASE_POOL_MAX: z.coerce.number().int().min(1).max(100).default(10),
   MIGRATIONS_DIR: z.string().min(1).default('drizzle'),
   MIGRATION_LOCK_TIMEOUT_SECONDS: z.coerce.number().int().min(1).max(3600).default(60),
@@ -49,7 +55,7 @@ export const envSchema = z
     HOST: z.string().min(1).default('0.0.0.0'),
     PORT: z.coerce.number().int().min(1).max(65535).default(3000),
     LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
-    TRUST_PROXY: booleanString.default('false'),
+    TRUST_PROXY: booleanString,
     ALLOWED_ORIGINS: allowedOrigins,
     BODY_LIMIT_BYTES: z.coerce.number().int().min(1024).max(10_485_760).default(65_536),
     RATE_LIMIT_GLOBAL_MAX: z.coerce.number().int().min(1).max(1_000_000).default(300),
@@ -66,6 +72,7 @@ export const envSchema = z
     LOGIN_MAX_FAILURES: z.coerce.number().int().min(1).max(100).default(5),
     LOGIN_LOCKOUT_SECONDS: z.coerce.number().int().min(1).max(86_400).default(900),
     TOTP_ISSUER: z.string().min(1).max(50).default('NEXORA'),
+    DEVICE_PRESENCE_TTL_SECONDS: z.coerce.number().int().min(30).max(3600).default(120),
     ARGON2_MEMORY_KIB: z.coerce.number().int().min(8).max(1_048_576).default(19_456),
     ARGON2_TIME_COST: z.coerce.number().int().min(1).max(10).default(2),
     ARGON2_PARALLELISM: z.coerce.number().int().min(1).max(16).default(1),

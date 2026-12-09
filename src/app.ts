@@ -12,6 +12,8 @@ import { createAuthService } from './modules/auth/auth.service.js';
 import { createSessionService } from './modules/auth/session.service.js';
 import { createTotpService } from './modules/auth/totp.service.js';
 import { registerBootstrapRoutes } from './modules/bootstrap/bootstrap.routes.js';
+import { registerDeviceRoutes } from './modules/devices/device.routes.js';
+import { createDeviceService } from './modules/devices/device.service.js';
 import { createBootstrapService } from './modules/bootstrap/bootstrap.service.js';
 import { registerHealthRoutes } from './modules/health/health.routes.js';
 import { createAuthGuard } from './plugins/auth-guard.js';
@@ -89,6 +91,7 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
   const auth = createAuthService({ db, env, hasher, sessions, audit });
   const totp = createTotpService({ db, env, audit });
   const bootstrap = createBootstrapService({ db, env, hasher, audit });
+  const devices = createDeviceService({ db, env, audit });
   const authenticate = createAuthGuard({ jwt, sessions });
 
   const migrationsDir = resolveMigrationsDir(env);
@@ -97,6 +100,7 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
   registerHealthRoutes(app, { pool, expectedMigrationCount });
   registerBootstrapRoutes(app, { env, bootstrap });
   registerAuthRoutes(app, { env, auth, sessions, totp, authenticate });
+  registerDeviceRoutes(app, { env, devices, authenticate });
 
   app.addHook('onClose', async () => {
     await pool.end();

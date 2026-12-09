@@ -16,6 +16,8 @@ const PUBLIC_ROUTES = new Set([
   'POST /api/v1/auth/login',
   'POST /api/v1/auth/refresh',
   'POST /api/v1/auth/logout',
+  'POST /api/v1/devices/pair',
+  'POST /api/v1/devices/heartbeat',
 ]);
 
 describe('route protection', () => {
