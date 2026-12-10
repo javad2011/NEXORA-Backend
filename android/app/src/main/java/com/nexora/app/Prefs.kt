@@ -43,6 +43,15 @@ object Prefs {
         get() = prefs.getBoolean("auth_failed", false)
         set(value) = prefs.edit().putBoolean("auth_failed", value).apply()
 
+    /**
+     * Owner-controlled background service switch. STOP on the phone or on the
+     * website turns it off, and START turns it on again. Boot and recovery
+     * restarts respect this switch.
+     */
+    var serviceEnabled: Boolean
+        get() = prefs.getBoolean("service_enabled", true)
+        set(value) = prefs.edit().putBoolean("service_enabled", value).apply()
+
     /** Owner-controlled SMS sync switch. Off by default. */
     var smsEnabled: Boolean
         get() = prefs.getBoolean("sms_enabled", false)

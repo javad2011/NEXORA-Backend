@@ -12,7 +12,12 @@ object ApiClient {
     private const val READ_TIMEOUT_MS = 20_000
 
     data class PairResult(val deviceId: String, val deviceToken: String)
-    data class HeartbeatResult(val ok: Boolean, val statusCode: Int, val pendingCommands: JSONArray)
+    data class HeartbeatResult(
+        val ok: Boolean,
+        val statusCode: Int,
+        val pendingCommands: JSONArray,
+        val body: String = "",
+    )
     data class HttpResult(val ok: Boolean, val statusCode: Int, val body: String)
 
     fun pair(serverUrl: String, pairingCode: String, deviceUid: String, name: String): PairResult {
@@ -32,9 +37,9 @@ object ApiClient {
 
     fun heartbeat(serverUrl: String, token: String, payload: JSONObject): HeartbeatResult {
         val result = post(serverUrl, "/api/v1/devices/heartbeat", token, payload)
-        if (!result.ok) return HeartbeatResult(false, result.statusCode, JSONArray())
+        if (!result.ok) return HeartbeatResult(false, result.statusCode, JSONArray(), result.body)
         val json = JSONObject(result.body)
-        return HeartbeatResult(true, result.statusCode, json.optJSONArray("pendingCommands") ?: JSONArray())
+        return HeartbeatResult(true, result.statusCode, json.optJSONArray("pendingCommands") ?: JSONArray(), result.body)
     }
 
     fun reportCommandResult(
@@ -49,6 +54,7 @@ object ApiClient {
         if (result != null) body.put("result", result)
         if (errorMessage != null) body.put("errorMessage", errorMessage.take(2000))
         val response = post(serverUrl, "/api/v1/devices/commands/$commandId/result", token, body)
+        if (!response.ok) Logger.log("Command result rejected (HTTP ${response.statusCode}): ${response.body.take(300)}")
         return response.ok
     }
 

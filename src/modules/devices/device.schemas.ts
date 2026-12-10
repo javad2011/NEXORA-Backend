@@ -46,7 +46,7 @@ export const installedAppSchema = z
     label: z.string().trim().max(200).default(''),
     system: z.boolean().default(false),
   })
-  .strict();
+  .passthrough();
 
 export const termuxStatusSchema = z
   .object({
@@ -58,8 +58,11 @@ export const termuxStatusSchema = z
     allowExternalApps: z.boolean().optional(),
     lastError: z.string().trim().max(500).optional(),
     checkedAt: z.string().trim().max(40).optional(),
+    setupHint: z.string().trim().max(500).optional(),
   })
-  .strict();
+  // Telemetry from a paired device must never be rejected for one extra
+  // diagnostic field: a strict schema here caused HTTP 400 on every heartbeat.
+  .passthrough();
 
 export const heartbeatBodySchema = z
   .object({
@@ -88,7 +91,7 @@ export const heartbeatBodySchema = z
     installedApps: z.array(installedAppSchema).max(500).optional(),
     smsPermission: z.boolean().optional(),
   })
-  .strict();
+  .passthrough();
 
 export const activityQuerySchema = z
   .object({

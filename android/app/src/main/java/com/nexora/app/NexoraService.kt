@@ -80,9 +80,21 @@ class NexoraService : Service() {
         wake()
         thread?.interrupt()
         RecoveryScheduler.cancel(this)
+        // Tell the server that the service is off on purpose, so the website
+        // shows the real state instead of a stale "running" heartbeat.
+        try {
+            ApiClient.heartbeat(
+                Prefs.serverUrl,
+                Prefs.deviceToken,
+                JSONObject().put("serviceRunning", false).put("reconnectionAttempts", reconnectAttempts),
+            )
+        } catch (_: Exception) {
+        }
         AppStatus.serviceRunning = false
-        AppStatus.connectionStatus = "disconnected"
+        AppStatus.connectionStatus = "stopped"
+        AppStatus.serverStatus = "offline"
         AppStatus.deviceStatus = "stopped"
+        Logger.log("Service stopped by the owner")
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
@@ -151,12 +163,22 @@ class NexoraService : Service() {
                     stopSelf()
                     return
                 } else {
-                    onTemporaryFailure("Server answered HTTP ${result.statusCode}")
+                    onTemporaryFailure(describeHttpFailure(result.statusCode, result.body))
                 }
             } catch (e: Exception) {
                 onTemporaryFailure(e.message ?: e.javaClass.simpleName)
             }
         }
+    }
+
+    private fun describeHttpFailure(code: Int, body: String): String {
+        val detail = try {
+            val json = JSONObject(body)
+            json.optJSONObject("error")?.optString("message").orEmpty()
+        } catch (_: Exception) {
+            ""
+        }
+        return if (detail.isBlank()) "Server answered HTTP $code" else "Server answered HTTP $code: ${detail.take(200)}"
     }
 
     private fun onTemporaryFailure(reason: String) {
@@ -249,12 +271,18 @@ class NexoraService : Service() {
             try {
                 when (type) {
                     "request_service_start" -> {
+                        Prefs.serviceEnabled = true
+                        RecoveryScheduler.schedule(this)
                         outcome.result = JSONObject().put("service", "running")
                     }
                     "request_service_stop" -> {
-                        outcome.result = JSONObject().put("service", "stopping")
+                        // Report first, then stop for real: the service, the
+                        // notification and the recovery worker all end here.
+                        Prefs.serviceEnabled = false
+                        outcome.result = JSONObject().put("service", "stopped")
                         deliverCommand(id, outcome)
-                        Thread { Thread.sleep(500); stopEverything() }.start()
+                        Logger.log("Stop command from the website")
+                        Thread { Thread.sleep(800); stopEverything() }.start()
                         continue
                     }
                     "request_connection_recovery" -> {

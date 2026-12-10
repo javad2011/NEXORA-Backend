@@ -51,13 +51,33 @@ app shows it as **missing** on the main screen and in the website Control tab.
 
 ## 5. Keep the background service alive
 
-- Open NEXORA and press **Start background service** once after pairing.
+- Open NEXORA and press **START SERVICE** once after pairing. The app shows
+  **BACKGROUND SERVICE: ON** in green. **STOP SERVICE** turns the service, the
+  notification and the 15-minute recovery job off. START turns them back on.
 - Android shows a permanent NEXORA notification. It is required by Android and it
   makes the service visible and stoppable by the owner.
 - Set battery use to **Unrestricted**: `Settings` → `Apps` → `NEXORA` → `Battery`.
 - The service reconnects by itself with a backoff of 2s, 5s, 10s, 20s, then 30s.
 - A WorkManager job checks every 15 minutes and restarts the service after a reboot
-  or a service kill.
+  or a service kill, but only while the owner switch is ON.
+
+## 6. Start and stop from the website
+
+The website Connection section has a toggle and two buttons: **START DEVICE
+SERVICE** and **STOP DEVICE SERVICE**. The website only sends a command. The
+dashboard shows the real state of that command: pending, delivered, running,
+completed or failed. Success appears only after the phone reports it.
+
+Limits you cannot bypass from the website:
+
+- Android Force Stop stops all app processes. A website command cannot start them.
+- If the service switch is OFF on the phone, no heartbeat arrives, so the command
+  waits in the queue until you press START SERVICE on the phone.
+- Battery optimisation and vendor task killers can stop background apps.
+
+The HTTP 400 that older builds showed on every heartbeat came from a strict server
+validation rule. The heartbeat schema now accepts extra diagnostic fields, so the
+server no longer rejects a real Termux status payload.
 - Android **Force Stop** from system settings always stops the app. No app can
   recover from Force Stop until the owner opens it again. NEXORA does not claim
   otherwise.

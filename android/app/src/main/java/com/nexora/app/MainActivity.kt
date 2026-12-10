@@ -18,6 +18,7 @@ import android.widget.TextView
 import java.util.UUID
 
 class MainActivity : Activity() {
+    private lateinit var serviceIndicator: TextView
     private lateinit var statusText: TextView
     private lateinit var serverText: TextView
     private lateinit var pingText: TextView
@@ -48,7 +49,12 @@ class MainActivity : Activity() {
             return
         }
         showStatus()
-        startService()
+        if (Prefs.serviceEnabled) {
+            startService()
+        } else {
+            AppStatus.serviceRunning = false
+            AppStatus.connectionStatus = "stopped"
+        }
         handleIntent(intent)
     }
 
@@ -148,6 +154,12 @@ class MainActivity : Activity() {
     private fun showStatus() {
         val layout = column()
         val title = TextView(this).apply { text = "NEXORA"; textSize = 24f; setTextColor(Color.WHITE); gravity = Gravity.CENTER }
+        serviceIndicator = TextView(this).apply {
+            textSize = 22f
+            gravity = Gravity.CENTER
+            setPadding(0, 12, 0, 12)
+            setTextColor(Color.GRAY)
+        }
         statusText = label("CONNECTION STATUS", "starting")
         serverText = label("SERVER STATUS", "unknown")
         pingText = label("PING (ms)", "—")
@@ -186,13 +198,30 @@ class MainActivity : Activity() {
             }
         }
 
-        val startBtn = Button(this).apply { text = "Start background service" }
+        // Owner-controlled service switch: STOP really stops the service and the
+        // notification; START starts it again. Android Force Stop still needs the user.
+        val startBtn = Button(this).apply {
+            text = "START SERVICE"
+            setBackgroundColor(Color.parseColor("#00A651"))
+            setTextColor(Color.WHITE)
+        }
         startBtn.setOnClickListener { startService() }
+        val stopBtn = Button(this).apply {
+            text = "STOP SERVICE"
+            setBackgroundColor(Color.parseColor("#C62828"))
+            setTextColor(Color.WHITE)
+        }
+        stopBtn.setOnClickListener { stopService() }
+        val serviceRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        serviceRow.addView(startBtn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        serviceRow.addView(stopBtn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
 
         logText = TextView(this).apply { textSize = 12f; setTextColor(Color.LTGRAY) }
         val scroll = ScrollView(this).apply { addView(logText) }
 
         layout.addView(title)
+        layout.addView(serviceIndicator)
+        layout.addView(serviceRow)
         layout.addView(statusText)
         layout.addView(serverText)
         layout.addView(pingText)
@@ -208,7 +237,6 @@ class MainActivity : Activity() {
         layout.addView(grantBtn)
         layout.addView(termuxBtn)
         layout.addView(smsBtn)
-        layout.addView(startBtn)
         layout.addView(scroll)
         setContentView(layout)
         for (line in Logger.all()) appendLog(line)
@@ -232,6 +260,8 @@ class MainActivity : Activity() {
 
     private fun updateStatus() {
         if (!::statusText.isInitialized) return
+        serviceIndicator.text = if (AppStatus.serviceRunning) "BACKGROUND SERVICE: ON" else "BACKGROUND SERVICE: OFF"
+        serviceIndicator.setTextColor(AppStatus.colorFor(if (AppStatus.serviceRunning) "connected" else "stopped"))
         statusText.text = "CONNECTION STATUS: ${AppStatus.connectionStatus.uppercase()}"
         statusText.setTextColor(AppStatus.colorFor(AppStatus.connectionStatus))
         serverText.text = "SERVER STATUS: ${AppStatus.serverStatus.uppercase()}"
@@ -310,9 +340,31 @@ class MainActivity : Activity() {
     }
 
     private fun startService() {
+        if (!Prefs.isConfigured) {
+            Logger.log("Pair the device before starting the service")
+            return
+        }
+        Prefs.serviceEnabled = true
         val intent = Intent(this, NexoraService::class.java)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(intent) else startService(intent)
-        if (::statusText.isInitialized) statusText.text = "CONNECTION STATUS: starting"
+        AppStatus.serviceRunning = true
+        AppStatus.connectionStatus = "connecting"
+        Logger.log("Start requested by the owner")
+        updateStatus()
+    }
+
+    private fun stopService(localOnly: Boolean = false) {
+        Prefs.serviceEnabled = false
+        try {
+            startService(Intent(this, NexoraService::class.java).setAction(NexoraService.ACTION_STOP))
+        } catch (e: Exception) {
+            Logger.log("Stop intent failed: ${e.message}")
+        }
+        stopService(Intent(this, NexoraService::class.java))
+        AppStatus.serviceRunning = false
+        AppStatus.connectionStatus = "stopped"
+        if (!localOnly) Logger.log("Stop requested by the owner")
+        updateStatus()
     }
 
     private fun appendLog(line: String) {

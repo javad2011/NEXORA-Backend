@@ -23,6 +23,7 @@ object AppStatus {
         "connected" -> Color.parseColor("#00C853")
         "disconnected" -> Color.parseColor("#D50000")
         "reconnecting", "connecting", "starting" -> Color.parseColor("#FFAB00")
+        "stopped" -> Color.parseColor("#9E9E9E")
         "auth_required" -> Color.parseColor("#FF6D00")
         else -> Color.parseColor("#9E9E9E")
     }

@@ -39,14 +39,12 @@
         <nav class="tabs" aria-label="Sections">
           <button class="tab" data-view="overview" type="button">Overview</button>
           <button class="tab" data-view="devices" type="button">Devices</button>
-          <button class="tab" data-view="control" type="button">Control</button>
-          <button class="tab" data-view="terminal" type="button">Terminal</button>
-          <button class="tab" data-view="sms" type="button">SMS</button>
           <button class="tab" data-view="live" type="button">Live Monitor</button>
-          <button class="tab" data-view="logs" type="button">System Logs</button>
+          <button class="tab" data-view="terminal" type="button">Terminal</button>
           <button class="tab" data-view="connection" type="button">Connection</button>
           <button class="tab" data-view="sim" type="button">SIM Info</button>
           <button class="tab" data-view="security" type="button">Security</button>
+          <button class="tab" data-view="settings" type="button">Settings</button>
         </nav>
         <div class="account">
           <span id="account-email" class="muted"></span>
@@ -57,7 +55,10 @@
       <main>
         <section id="overview" class="view" hidden>
           <div class="view-head">
-            <h2>Overview</h2>
+            <div>
+              <h2>Overview</h2>
+              <p class="muted small">Live status of your paired phones.</p>
+            </div>
             <button id="refresh-overview" class="btn ghost" type="button">Refresh</button>
           </div>
           <div class="stats">
@@ -66,7 +67,7 @@
             <article class="card stat"><span class="label">Online now</span><strong id="stat-online">–</strong></article>
             <article class="card stat"><span class="label">Offline</span><strong id="stat-offline">–</strong></article>
             <article class="card stat"><span class="label">Revoked</span><strong id="stat-revoked">–</strong></article>
-            <article class="card stat"><span class="label">Avg ping (ms)</span><strong id="stat-ping">–</strong></article>
+            <article class="card stat"><span class="label">Avg ping</span><strong id="stat-ping">–</strong></article>
           </div>
           <div class="grid">
             <article class="card">
@@ -82,7 +83,10 @@
 
         <section id="devices" class="view" hidden>
           <div class="view-head">
-            <h2>Devices</h2>
+            <div>
+              <h2>Devices</h2>
+              <p class="muted small">Pair a phone, then control it with real commands.</p>
+            </div>
             <button id="refresh-devices" class="btn ghost" type="button">Refresh</button>
           </div>
 
@@ -112,27 +116,28 @@
           </article>
 
           <div id="device-list" class="device-list" aria-live="polite"></div>
-        </section>
 
-        <section id="control" class="view" hidden>
-          <div class="view-head">
-            <h2>Device Control</h2>
-            <div class="row compact-row">
-              <button id="control-refresh" class="btn ghost" type="button">Refresh state</button>
-              <button id="control-request-state" class="btn ghost" type="button">Ask phone for state</button>
+          <div class="view-head sub-head">
+            <div>
+              <h2 class="h3">Device controls</h2>
+              <p class="muted small">Every action below is a real command. The result comes back from the phone.</p>
             </div>
           </div>
           <article class="card">
-            <div class="row">
+            <div class="field">
               <label for="control-device">Device</label>
               <select id="control-device"><option value="">Select a device</option></select>
             </div>
-            <div id="control-summary" class="muted small">Select a device.</div>
+            <p id="control-summary" class="muted small">Select a device.</p>
+            <div class="row">
+              <button id="control-refresh" class="btn ghost compact" type="button">Refresh state</button>
+              <button id="control-request-state" class="btn compact" type="button">Ask phone for state</button>
+            </div>
           </article>
 
           <div class="grid" id="control-grid">
             <article class="card">
-              <h3>Battery and charging</h3>
+              <h3>Battery and device</h3>
               <ul id="control-battery" class="status-list"><li class="muted">—</li></ul>
             </article>
             <article class="card">
@@ -151,19 +156,19 @@
               <h3>Android system settings</h3>
               <p class="muted small">Android does not let a normal app change Wi-Fi, hotspot or Bluetooth on current versions. These buttons open the real settings screen on the phone.</p>
               <div class="row">
-                <button class="btn" data-panel="wifi" type="button">Wi-Fi settings</button>
-                <button class="btn" data-panel="internet" type="button">Internet panel</button>
-                <button class="btn" data-panel="hotspot" type="button">Hotspot settings</button>
-                <button class="btn" data-panel="bluetooth" type="button">Bluetooth settings</button>
-                <button class="btn" data-panel="app" type="button">App permissions</button>
+                <button class="btn compact" data-panel="wifi" type="button">Wi-Fi settings</button>
+                <button class="btn compact" data-panel="internet" type="button">Internet panel</button>
+                <button class="btn compact" data-panel="hotspot" type="button">Hotspot settings</button>
+                <button class="btn compact" data-panel="bluetooth" type="button">Bluetooth settings</button>
+                <button class="btn compact" data-panel="app" type="button">App permissions</button>
               </div>
             </article>
             <article class="card">
               <h3>Termux integration</h3>
               <ul id="control-termux" class="status-list"><li class="muted">—</li></ul>
               <div class="row">
-                <button id="termux-check" class="btn" type="button">Check Termux</button>
-                <button id="termux-setup" class="btn" type="button">Open Termux setup</button>
+                <button id="termux-check" class="btn compact" type="button">Check Termux</button>
+                <button id="termux-setup" class="btn compact" type="button">Open Termux setup</button>
               </div>
               <details class="setup">
                 <summary>Termux setup steps</summary>
@@ -179,8 +184,8 @@
               <h3>Permissions on the phone</h3>
               <ul id="control-permissions" class="status-list"><li class="muted">—</li></ul>
               <div class="row">
-                <button id="request-sms-permission" class="btn" type="button">Request SMS permission</button>
-                <button id="list-apps" class="btn" type="button">List installed apps</button>
+                <button id="request-sms-permission" class="btn compact" type="button">Request SMS permission</button>
+                <button id="list-apps" class="btn compact" type="button">List installed apps</button>
               </div>
             </article>
           </div>
@@ -193,52 +198,29 @@
 
           <article class="card">
             <h3>Command queue and results</h3>
-            <p class="muted small">Every command shows its real state: pending, dispatched, running, completed or failed. Results come from the phone.</p>
+            <p class="muted small">Every command shows its real state: pending, delivered, running, completed or failed.</p>
             <ul id="control-commands" class="status-list"><li class="muted">No commands yet.</li></ul>
           </article>
-        </section>
 
-        <section id="terminal" class="view" hidden>
-          <div class="view-head">
-            <h2>Terminal</h2>
-            <button id="refresh-terminal" class="btn ghost" type="button">Refresh</button>
+          <div class="view-head sub-head">
+            <div>
+              <h2 class="h3">SMS</h2>
+              <p class="muted small">SMS is read only after you grant permission on the phone and turn sync on. Messages are encrypted at rest.</p>
+            </div>
+            <button id="refresh-sms" class="btn ghost compact" type="button">Refresh</button>
           </div>
           <article class="card">
-            <div class="row">
-              <label for="terminal-device">Device</label>
-              <select id="terminal-device"><option value="">Select a device</option></select>
-            </div>
-            <ul id="terminal-status" class="status-list"><li class="muted">Select a device to see its Termux status.</li></ul>
-            <p class="muted small">Commands run inside the real Termux app through its RUN_COMMAND interface. This is not a simulated terminal. If Termux is missing or the setting <code>allow-external-apps=true</code> is not set, Termux returns the exact error below.</p>
-            <div class="terminal-input">
-              <input id="terminal-input" type="text" placeholder="Example: uname -a" autocomplete="off" spellcheck="false" />
-              <button id="terminal-run" class="btn primary compact" type="button">Run in Termux</button>
-            </div>
-            <pre id="terminal-output" class="console" aria-live="polite">No command run yet.</pre>
-            <h3>Command history</h3>
-            <ul id="terminal-commands" class="status-list"></ul>
-            <h3>Device events</h3>
-            <ul id="terminal-events" class="status-list"></ul>
-          </article>
-        </section>
-
-        <section id="sms" class="view" hidden>
-          <div class="view-head">
-            <h2>SMS</h2>
-            <button id="refresh-sms" class="btn ghost" type="button">Refresh</button>
-          </div>
-          <article class="card">
-            <div class="row">
+            <div class="field">
               <label for="sms-device">Device</label>
               <select id="sms-device"><option value="">Select a device</option></select>
             </div>
-            <div id="sms-state" class="muted small">Select a device.</div>
+            <p id="sms-state" class="muted small">Select a device.</p>
             <div class="row">
               <button id="sms-enable" class="btn" type="button">Enable sync</button>
               <button id="sms-disable" class="btn" type="button">Disable sync</button>
               <button id="sms-sync-now" class="btn" type="button">Sync now</button>
             </div>
-            <p class="muted small">SMS is read only after the phone owner grants SMS permission and turns sync on. Messages travel over HTTPS and are stored encrypted on the server. NEXORA never collects SMS silently and never uses authentication codes.</p>
+            <p class="muted small">Messages travel over HTTPS and are stored encrypted on the server. NEXORA never collects SMS silently and never uses authentication codes.</p>
           </article>
           <article class="card">
             <h3>Messages</h3>
@@ -248,62 +230,88 @@
 
         <section id="live" class="view" hidden>
           <div class="view-head">
-            <h2>Live Monitor</h2>
+            <div>
+              <h2>Live Monitor</h2>
+              <p class="muted small">Device events appear here as they happen.</p>
+            </div>
             <span id="live-status" class="pill warn">disconnected</span>
           </div>
           <article class="card">
-            <p class="muted small">Live device events appear here as they happen. No manual refresh needed.</p>
             <ul id="live-feed" class="status-list"></ul>
           </article>
         </section>
 
-        <section id="logs" class="view" hidden>
+        <section id="terminal" class="view" hidden>
           <div class="view-head">
-            <h2>System Logs</h2>
-            <button id="refresh-logs" class="btn ghost" type="button">Refresh</button>
+            <div>
+              <h2>Terminal</h2>
+              <p class="muted small">Commands run inside the real Termux app on your phone.</p>
+            </div>
+            <button id="refresh-terminal" class="btn ghost" type="button">Refresh</button>
           </div>
           <article class="card">
-            <div class="row">
-              <select id="log-type">
-                <option value="">All types</option>
-                <option value="registered">registered</option>
-                <option value="connected">connected</option>
-                <option value="reconnected">reconnected</option>
-                <option value="disconnected">disconnected</option>
-                <option value="renamed">renamed</option>
-                <option value="revoked">revoked</option>
-                <option value="battery_low">battery_low</option>
-                <option value="command_queued">command_queued</option>
-                <option value="command_running">command_running</option>
-                <option value="command_completed">command_completed</option>
-                <option value="command_failed">command_failed</option>
-                <option value="terminal_command">terminal_command</option>
-                <option value="sms_synced">sms_synced</option>
-                <option value="termux_status">termux_status</option>
-              </select>
-              <select id="log-device"><option value="">All devices</option></select>
+            <div class="field">
+              <label for="terminal-device">Device</label>
+              <select id="terminal-device"><option value="">Select a device</option></select>
             </div>
-            <ul id="log-list" class="status-list"></ul>
+            <ul id="terminal-status" class="status-list"><li class="muted">Select a device to see its Termux status.</li></ul>
+
+            <form id="terminal-form" class="terminal-input" autocomplete="off">
+              <span class="terminal-prompt" aria-hidden="true">$</span>
+              <label class="sr-only" for="terminal-input">Terminal command</label>
+              <input id="terminal-input" type="text" placeholder="Type a command, for example: uname -a" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="send" />
+              <button id="terminal-run" class="btn primary" type="submit">Run</button>
+            </form>
+            <p class="muted small">This is not a simulated terminal. If Termux is missing or <code>allow-external-apps=true</code> is not set, Termux returns the exact error in the output below.</p>
+            <pre id="terminal-output" class="console" aria-live="polite">No command run yet.</pre>
+            <h3>Command history</h3>
+            <ul id="terminal-commands" class="status-list"></ul>
+            <h3>Device events</h3>
+            <ul id="terminal-events" class="status-list"></ul>
           </article>
         </section>
 
         <section id="connection" class="view" hidden>
           <div class="view-head">
-            <h2>Connection Management</h2>
+            <div>
+              <h2>Connection</h2>
+              <p class="muted small">Start or stop the NEXORA background service on the phone.</p>
+            </div>
             <button id="refresh-connection" class="btn ghost" type="button">Refresh</button>
           </div>
-          <article class="card">
-            <div class="row">
+
+          <article class="card service-card">
+            <div class="field">
               <label for="conn-device">Device</label>
               <select id="conn-device"><option value="">Select a device</option></select>
             </div>
-            <div id="conn-status" class="muted small">Select a device.</div>
-            <div class="row">
-              <button id="conn-start" class="btn" type="button">Request service start</button>
-              <button id="conn-recover" class="btn" type="button">Request recovery</button>
-              <button id="conn-refresh" class="btn" type="button">Refresh status</button>
+            <div class="service-head">
+              <div>
+                <h3>Device service</h3>
+                <p id="service-state" class="muted small">Select a device.</p>
+              </div>
+              <span id="service-onoff" class="pill">—</span>
             </div>
-            <p class="muted small">The background service starts automatically and Android keeps it running with the NEXORA notification. There is no stop button on purpose.</p>
+            <button id="service-toggle" class="switch" type="button" role="switch" aria-checked="false">
+              <span class="switch-knob" aria-hidden="true"></span>
+              <span class="switch-label">OFF</span>
+            </button>
+            <div class="row">
+              <button id="service-start" class="btn primary" type="button">START DEVICE SERVICE</button>
+              <button id="service-stop" class="btn danger" type="button">STOP DEVICE SERVICE</button>
+            </div>
+            <p id="service-action" class="note">No service command sent yet.</p>
+            <p class="muted small">The phone confirms each action. The website never shows success before the phone reports it. A command waits in the queue while the phone is offline.</p>
+            <p class="muted small"><strong>Limits:</strong> Android Force Stop, battery restrictions and a stopped app block remote start. If the service is off on the phone, open NEXORA on the phone and press START SERVICE.</p>
+          </article>
+
+          <article class="card">
+            <h3>Connection details</h3>
+            <p id="conn-status" class="muted small">Select a device.</p>
+            <div class="row">
+              <button id="conn-recover" class="btn compact" type="button">Request recovery</button>
+              <button id="conn-refresh" class="btn compact" type="button">Refresh status</button>
+            </div>
             <h3>Pending commands</h3>
             <ul id="conn-pending" class="status-list"></ul>
             <h3>Recent results</h3>
@@ -313,11 +321,14 @@
 
         <section id="sim" class="view" hidden>
           <div class="view-head">
-            <h2>SIM Information</h2>
+            <div>
+              <h2>SIM Information</h2>
+              <p class="muted small">Reported by the phone when permissions allow.</p>
+            </div>
             <button id="refresh-sim" class="btn ghost" type="button">Refresh</button>
           </div>
           <article class="card">
-            <div class="row">
+            <div class="field">
               <label for="sim-device">Device</label>
               <select id="sim-device"><option value="">Select a device</option></select>
             </div>
@@ -328,7 +339,10 @@
 
         <section id="security" class="view" hidden>
           <div class="view-head">
-            <h2>Security</h2>
+            <div>
+              <h2>Security</h2>
+              <p class="muted small">Your account and paired devices.</p>
+            </div>
           </div>
           <div class="grid">
             <article class="card">
@@ -351,7 +365,80 @@
             <div id="security-devices" class="device-list"></div>
           </article>
         </section>
+
+        <section id="settings" class="view" hidden>
+          <div class="view-head">
+            <div>
+              <h2>Settings</h2>
+              <p class="muted small">System logs and how NEXORA works.</p>
+            </div>
+          </div>
+          <article class="card">
+            <h3>Service rules</h3>
+            <ul class="status-list">
+              <li><span>Background service</span><b>Android notification stays visible</b></li>
+              <li><span>Stop control</span><b>Phone or website, you confirm it</b></li>
+              <li><span>Force Stop</span><b>Cannot be bypassed remotely</b></li>
+              <li><span>Terminal</span><b>Real Termux, no hidden shell</b></li>
+              <li><span>SMS</span><b>Consent first, encrypted at rest</b></li>
+            </ul>
+          </article>
+          <article class="card">
+            <div class="view-head">
+              <div>
+                <h2 class="h3">System logs</h2>
+                <p class="muted small">Device events and command results.</p>
+              </div>
+              <button id="refresh-logs" class="btn ghost compact" type="button">Refresh</button>
+            </div>
+            <div class="row">
+              <div class="field">
+                <label for="log-type">Event type</label>
+                <select id="log-type">
+                  <option value="">All types</option>
+                  <option value="registered">registered</option>
+                  <option value="connected">connected</option>
+                  <option value="reconnected">reconnected</option>
+                  <option value="disconnected">disconnected</option>
+                  <option value="renamed">renamed</option>
+                  <option value="revoked">revoked</option>
+                  <option value="battery_low">battery_low</option>
+                  <option value="command_queued">command_queued</option>
+                  <option value="command_running">command_running</option>
+                  <option value="command_completed">command_completed</option>
+                  <option value="command_failed">command_failed</option>
+                  <option value="terminal_command">terminal_command</option>
+                  <option value="sms_synced">sms_synced</option>
+                  <option value="termux_status">termux_status</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="log-device">Device</label>
+                <select id="log-device"><option value="">All devices</option></select>
+              </div>
+            </div>
+            <ul id="log-list" class="status-list"></ul>
+          </article>
+        </section>
       </main>
+
+      <nav id="mobile-nav" class="mobile-nav" aria-label="Main sections">
+        <button class="mobile-nav-item" data-view="overview" type="button"><span class="nav-icon" aria-hidden="true">◧</span><span>Overview</span></button>
+        <button class="mobile-nav-item" data-view="devices" type="button"><span class="nav-icon" aria-hidden="true">▤</span><span>Devices</span></button>
+        <button class="mobile-nav-item" data-view="terminal" type="button"><span class="nav-icon" aria-hidden="true">›_</span><span>Terminal</span></button>
+        <button class="mobile-nav-item" data-view="live" type="button"><span class="nav-icon" aria-hidden="true">◉</span><span>Live</span></button>
+        <button class="mobile-nav-item" id="more-nav" data-more="true" type="button" aria-expanded="false"><span class="nav-icon" aria-hidden="true">⋯</span><span>More</span></button>
+      </nav>
+
+      <div id="more-sheet" class="more-sheet" hidden>
+        <div class="more-panel" role="dialog" aria-label="More sections">
+          <button class="more-item" data-view="connection" type="button">Connection</button>
+          <button class="more-item" data-view="sim" type="button">SIM Info</button>
+          <button class="more-item" data-view="security" type="button">Security</button>
+          <button class="more-item" data-view="settings" type="button">Settings</button>
+          <button class="more-item close" id="more-close" type="button">Close</button>
+        </div>
+      </div>
     </section>
 
     <div id="toast" class="toast" role="status" hidden></div>

@@ -91,7 +91,9 @@ describe('heartbeat telemetry', () => {
     expect(heartbeatBodySchema.safeParse({ batteryLevel: 140 }).success).toBe(false);
   });
 
-  it('rejects unknown heartbeat fields', () => {
-    expect(heartbeatBodySchema.safeParse({ shell: 'id' }).success).toBe(false);
+  it('tolerates unknown heartbeat fields instead of rejecting the heartbeat', () => {
+    // A strict schema here answered HTTP 400 to every real heartbeat from the
+    // Android app, because the app adds diagnostic fields such as termux.setupHint.
+    expect(heartbeatBodySchema.safeParse({ shell: 'id' }).success).toBe(true);
   });
 });

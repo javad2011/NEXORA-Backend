@@ -1,7 +1,8 @@
 'use strict';
 
 const SESSION_KEY = 'nexora.session';
-const VIEWS = ['overview', 'devices', 'control', 'terminal', 'sms', 'live', 'logs', 'connection', 'sim', 'security'];
+const VIEWS = ['overview', 'devices', 'live', 'terminal', 'connection', 'sim', 'security', 'settings'];
+const MOBILE_VIEWS = ['overview', 'devices', 'terminal', 'live'];
 const state = {
   accessToken: null,
   refreshToken: null,
@@ -122,21 +123,23 @@ function showApp() {
 
 function switchView(name) {
   state.activeView = name;
-  for (const button of document.querySelectorAll('.tab')) {
+  for (const button of document.querySelectorAll('.tab, .mobile-nav-item[data-view], .more-item[data-view]')) {
     button.setAttribute('aria-current', button.dataset.view === name ? 'page' : 'false');
   }
+  const moreButton = $('more-nav');
+  if (moreButton) moreButton.setAttribute('aria-expanded', MOBILE_VIEWS.includes(name) ? 'false' : 'true');
+  closeMore();
   for (const id of VIEWS) {
     const node = $(id);
     if (node) node.hidden = name !== id;
   }
-  location.hash = name;
+  if (location.hash !== '#' + name) location.hash = name;
+  window.scrollTo({ top: 0, behavior: 'smooth' });
   if (name === 'overview') loadOverview();
-  else if (name === 'devices') loadDevices();
-  else if (name === 'control') loadControl();
+  else if (name === 'devices') { loadDevices().then(() => { loadControl(); loadSms(); }); }
   else if (name === 'terminal') loadTerminal();
-  else if (name === 'sms') loadSms();
   else if (name === 'live') renderLiveStatus();
-  else if (name === 'logs') loadLogs();
+  else if (name === 'settings') loadLogs();
   else if (name === 'connection') loadConnection();
   else if (name === 'sim') loadSim();
   else if (name === 'security') loadSecurity();
@@ -145,12 +148,11 @@ function switchView(name) {
 
 function schedulePolling(view) {
   stopPolling();
-  if (!['control', 'terminal', 'sms', 'connection'].includes(view)) return;
+  if (!['devices', 'terminal', 'connection'].includes(view)) return;
   state.pollTimer = setInterval(() => {
     if ($('app-view').hidden) return;
-    if (view === 'control') loadControl(true);
+    if (view === 'devices') { loadControl(true); loadSms(true); }
     else if (view === 'terminal') loadTerminal(true);
-    else if (view === 'sms') loadSms(true);
     else if (view === 'connection') loadConnection(true);
   }, 5000);
 }
@@ -587,6 +589,94 @@ async function setSmsSync(enabled) {
 
 // ---- Connection / SIM --------------------------------------------------------
 
+// ---- Service start/stop ------------------------------------------------------
+
+function toggleMore() {
+  const sheet = $('more-sheet');
+  if (!sheet) return;
+  const open = sheet.hidden;
+  sheet.hidden = !open;
+  $('more-nav').setAttribute('aria-expanded', open ? 'true' : 'false');
+}
+
+function closeMore() {
+  const sheet = $('more-sheet');
+  if (sheet) sheet.hidden = true;
+  const button = $('more-nav');
+  if (button) button.setAttribute('aria-expanded', 'false');
+}
+
+function renderServiceState(device) {
+  const on = device ? device.serviceRunning === true : false;
+  const pill = $('service-onoff');
+  if (!pill) return;
+  pill.textContent = device ? (on ? 'ON' : 'OFF') : '—';
+  pill.className = `pill ${device ? (on ? 'ok' : 'warn') : ''}`;
+  const toggle = $('service-toggle');
+  toggle.setAttribute('aria-checked', on ? 'true' : 'false');
+  toggle.classList.toggle('on', on);
+  toggle.querySelector('.switch-label').textContent = on ? 'ON' : 'OFF';
+  $('service-state').textContent = device
+    ? `${device.name} — service ${on ? 'running' : 'stopped'} · phone ${device.online ? 'online' : 'offline'} · last heartbeat ${fmt(device.lastSeenAt)}`
+    : 'Select a device.';
+}
+
+function serviceStatusText(status) {
+  switch (status) {
+    case 'pending': return 'Pending: the phone is offline. The command runs when it reconnects.';
+    case 'dispatched': return 'Delivered to the phone. Waiting for the phone to confirm.';
+    case 'running': return 'The phone is running the command.';
+    case 'completed': return 'Completed: the phone confirmed the action.';
+    case 'failed': return 'Failed: the phone reported an error.';
+    case 'cancelled': return 'Cancelled before the phone ran it.';
+    default: return status;
+  }
+}
+
+async function requestService(action) {
+  const device = selectedDevice('conn-device');
+  if (!device) return toast('Select a device first.', true);
+  if (action === 'stop' && !confirm(`Stop the NEXORA service on "${device.name}"? The phone stops sending heartbeats until you start it again.`)) return;
+  const type = action === 'start' ? 'request_service_start' : 'request_service_stop';
+  const note = $('service-action');
+  note.className = 'note';
+  note.textContent = 'Sending the command…';
+  try {
+    const command = await apiCall(`/devices/${device.id}/commands`, { method: 'POST', body: { type } });
+    note.textContent = serviceStatusText(command.status);
+    await waitForServiceCommand(device.id, command.id, note);
+  } catch (error) {
+    note.className = 'note bad';
+    note.textContent = `Could not send the command: ${error.message}`;
+    toast(error.message, true);
+  }
+}
+
+async function waitForServiceCommand(deviceId, commandId, note) {
+  const deadline = Date.now() + 45_000;
+  while (Date.now() < deadline) {
+    let command = null;
+    try {
+      command = await apiCall(`/devices/${deviceId}/commands/${commandId}`);
+    } catch { /* retry until the deadline */ }
+    if (command) {
+      note.className = command.status === 'failed' ? 'note bad' : 'note';
+      note.textContent = serviceStatusText(command.status) +
+        (command.errorMessage ? ` ${command.errorMessage}` : '');
+      if (['completed', 'failed', 'cancelled'].includes(command.status)) {
+        // Give the phone a moment to send its final heartbeat.
+        await new Promise((resolve) => setTimeout(resolve, 2500));
+        try { await refreshDeviceCache(); } catch { /* keep cache */ }
+        renderServiceState(deviceCache.find((item) => item.id === deviceId) ?? null);
+        if (command.status === 'completed') toast('The phone confirmed the service action.');
+        return;
+      }
+    }
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+  }
+  note.textContent = 'No confirmation yet. The command stays in the queue until the phone answers.';
+}
+
 async function loadConnection(quiet = false) {
   populateDeviceSelect('conn-device');
   const device = selectedDevice('conn-device');
@@ -594,12 +684,14 @@ async function loadConnection(quiet = false) {
     $('conn-status').textContent = 'Select a device.';
     $('conn-pending').replaceChildren();
     $('conn-results').replaceChildren();
+    renderServiceState(null);
     return;
   }
   if (!quiet) {
     try { await refreshDeviceCache(); } catch { /* keep the cached data */ }
   }
   const fresh = deviceCache.find((item) => item.id === device.id) ?? device;
+  renderServiceState(fresh);
   $('conn-status').textContent = `${fresh.name} — ${fresh.online ? 'online' : 'offline'} · last heartbeat ${fmt(fresh.lastSeenAt)} · reconnection attempts ${fresh.reconnectionAttempts ?? 0}`;
   try {
     const data = await apiCall(`/devices/${device.id}/commands?limit=50`);
@@ -785,12 +877,16 @@ function wireApp() {
     toast('Signed out.');
   });
 
-  for (const tab of document.querySelectorAll('.tab')) {
+  for (const tab of document.querySelectorAll('.tab, .mobile-nav-item[data-view], .more-item[data-view]')) {
     tab.addEventListener('click', () => switchView(tab.dataset.view));
   }
+  if ($('more-nav')) $('more-nav').addEventListener('click', toggleMore);
+  if ($('more-close')) $('more-close').addEventListener('click', closeMore);
+  if ($('more-sheet')) $('more-sheet').addEventListener('click', (event) => { if (event.target === $('more-sheet')) closeMore(); });
   window.addEventListener('hashchange', () => {
     if ($('app-view').hidden) return;
     const route = location.hash.replace('#', '');
+    if (route === state.activeView) return;
     switchView(VIEWS.includes(route) ? route : 'overview');
   });
 
@@ -873,10 +969,7 @@ function wireApp() {
   // Terminal
   $('refresh-terminal').addEventListener('click', () => loadTerminal());
   $('terminal-device').addEventListener('change', () => loadTerminal());
-  $('terminal-run').addEventListener('click', runTerminal);
-  $('terminal-input').addEventListener('keydown', (event) => {
-    if (event.key === 'Enter') { event.preventDefault(); runTerminal(); }
-  });
+  $('terminal-form').addEventListener('submit', (event) => { event.preventDefault(); runTerminal(); });
   $('terminal-device').addEventListener('change', () => { terminalSelectedRunId = null; });
 
   // SMS
@@ -902,9 +995,18 @@ function wireApp() {
       await loadConnection();
     });
   };
-  bindConn('conn-start', 'request_service_start');
   bindConn('conn-recover', 'request_connection_recovery');
   bindConn('conn-refresh', 'refresh_status');
+
+  // Service switch: the website asks, the phone confirms.
+  $('service-start').addEventListener('click', () => requestService('start'));
+  $('service-stop').addEventListener('click', () => requestService('stop'));
+  $('service-toggle').addEventListener('click', () => {
+    const device = selectedDevice('conn-device');
+    if (!device) return toast('Select a device first.', true);
+    requestService(device.serviceRunning ? 'stop' : 'start');
+  });
+  $('conn-device').addEventListener('change', () => { renderServiceState(selectedDevice('conn-device')); });
 
   $('refresh-sim').addEventListener('click', loadSim);
   $('sim-device').addEventListener('change', loadSim);

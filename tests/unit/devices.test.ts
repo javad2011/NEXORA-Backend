@@ -41,3 +41,33 @@ describe('device presence', () => {
     expect(computePresence(new Date(now - 120_001), 120, now)).toBe(false);
   });
 });
+
+describe('heartbeat schema tolerance', () => {
+  it('accepts the real Android Termux payload with setupHint and unknown keys', async () => {
+    const { heartbeatBodySchema } = await import('../../src/modules/devices/device.schemas.js');
+    const parsed = heartbeatBodySchema.safeParse({
+      batteryLevel: 88,
+      charging: false,
+      networkAvailable: true,
+      networkType: 'wifi',
+      pingMs: 120,
+      reconnectionAttempts: 0,
+      serviceRunning: true,
+      smsPermission: false,
+      simInfo: { permission: 'not_granted', slots: [] },
+      permissions: { CAMERA: true, missing: [] },
+      installedApps: [{ packageName: 'com.termux', label: 'Termux', system: false, extra: 1 }],
+      termux: {
+        installed: true,
+        version: '0.118.3',
+        apiInstalled: true,
+        runCommandPermission: true,
+        bridgeReady: true,
+        lastError: '',
+        checkedAt: '1700000000000',
+        setupHint: 'Set allow-external-apps=true',
+      },
+    });
+    expect(parsed.success).toBe(true);
+  });
+});
