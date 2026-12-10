@@ -5,9 +5,19 @@ on:
   push:
     branches: [main]
 
+# Least privilege: the workflow only reads the repository.
+permissions:
+  contents: read
+
+# A new push to the same branch cancels the older run.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   verify:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     services:
       postgres:
         image: postgres:16-alpine
@@ -26,6 +36,8 @@ jobs:
       TEST_DATABASE_URL: postgres://nexora@localhost:5432/nexora_test
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 20
