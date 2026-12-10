@@ -14,7 +14,7 @@ import java.util.concurrent.TimeUnit
 class RecoveryWorker(appContext: Context, params: WorkerParameters) : Worker(appContext, params) {
     override fun doWork(): Result {
         Prefs.init(applicationContext)
-        if (!Prefs.isConfigured) return Result.success()
+        if (!Prefs.isConfigured || Prefs.authFailed) return Result.success()
         try {
             val intent = Intent(applicationContext, NexoraService::class.java)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {

@@ -91,6 +91,26 @@ export const devices = pgTable(
     pingMs: integer('ping_ms'),
     reconnectionAttempts: integer('reconnection_attempts').notNull().default(0),
     simInfo: jsonb('sim_info').$type<Record<string, unknown>>().notNull().default({}),
+    flashlightOn: boolean('flashlight_on'),
+    bluetoothEnabled: boolean('bluetooth_enabled'),
+    wifiEnabled: boolean('wifi_enabled'),
+    mobileDataEnabled: boolean('mobile_data_enabled'),
+    hotspotEnabled: boolean('hotspot_enabled'),
+    internetAvailable: boolean('internet_available'),
+    wifiSignalDbm: integer('wifi_signal_dbm'),
+    cellularSignalDbm: integer('cellular_signal_dbm'),
+    serviceRunning: boolean('service_running'),
+    termuxInstalled: boolean('termux_installed'),
+    termuxApiInstalled: boolean('termux_api_installed'),
+    termuxBridgeReady: boolean('termux_bridge_ready'),
+    termuxVersion: text('termux_version'),
+    termuxStatus: jsonb('termux_status').$type<Record<string, unknown>>().notNull().default({}),
+    permissions: jsonb('permissions').$type<Record<string, unknown>>().notNull().default({}),
+    installedApps: jsonb('installed_apps').$type<unknown[]>().notNull().default([]),
+    appsReportedAt: timestamp('apps_reported_at', { withTimezone: true }),
+    smsEnabled: boolean('sms_enabled').notNull().default(false),
+    smsPermission: boolean('sms_permission').notNull().default(false),
+    smsLastSyncedAt: timestamp('sms_last_synced_at', { withTimezone: true }),
     presence: text('presence').notNull().default('offline'),
     lastSeenAt: timestamp('last_seen_at', { withTimezone: true }),
     pairedAt: timestamp('paired_at', { withTimezone: true }).notNull().defaultNow(),
@@ -165,6 +185,53 @@ export const deviceCommands = pgTable(
     index('device_commands_owner_created_idx').on(table.ownerId, table.createdAt),
     index('device_commands_device_status_idx').on(table.deviceId, table.status),
   ],
+);
+
+export const smsMessages = pgTable(
+  'sms_messages',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    ownerId: uuid('owner_id')
+      .notNull()
+      .references(() => owners.id, { onDelete: 'cascade' }),
+    deviceId: uuid('device_id')
+      .notNull()
+      .references(() => devices.id, { onDelete: 'cascade' }),
+    deviceMessageId: text('device_message_id').notNull(),
+    senderEnc: text('sender_enc').notNull(),
+    bodyEnc: text('body_enc').notNull(),
+    direction: text('direction').notNull().default('inbox'),
+    receivedAt: timestamp('received_at', { withTimezone: true }).notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex('sms_messages_device_message_idx').on(table.deviceId, table.deviceMessageId),
+    index('sms_messages_owner_received_idx').on(table.ownerId, table.receivedAt),
+  ],
+);
+
+export const terminalRuns = pgTable(
+  'terminal_runs',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    ownerId: uuid('owner_id')
+      .notNull()
+      .references(() => owners.id, { onDelete: 'cascade' }),
+    deviceId: uuid('device_id')
+      .notNull()
+      .references(() => devices.id, { onDelete: 'cascade' }),
+    commandId: uuid('command_id'),
+    command: text('command').notNull(),
+    status: text('status').notNull().default('pending'),
+    exitCode: integer('exit_code'),
+    stdout: text('stdout'),
+    stderr: text('stderr'),
+    errorMessage: text('error_message'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    startedAt: timestamp('started_at', { withTimezone: true }),
+    completedAt: timestamp('completed_at', { withTimezone: true }),
+  },
+  (table) => [index('terminal_runs_device_created_idx').on(table.deviceId, table.createdAt)],
 );
 
 export const auditLogs = pgTable(

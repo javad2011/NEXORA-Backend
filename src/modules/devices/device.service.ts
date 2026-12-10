@@ -1,13 +1,15 @@
 import { and, desc, eq, gt, isNull, lt } from 'drizzle-orm';
 import type { Env } from '../../config/env.js';
 import type { Database } from '../../db/client.js';
-import { deviceCommands, deviceEvents, devicePairings, devices } from '../../db/schema.js';
+import { deviceCommands, deviceEvents, devicePairings, devices, smsMessages, terminalRuns } from '../../db/schema.js';
 import { generatePairingCode, hashPairingCode } from '../../security/pairing.js';
+import { decryptString, encryptString } from '../../security/crypto.js';
 import { randomToken, sha256Hex } from '../../security/tokens.js';
-import { badRequest, conflict, notFound, unauthorized } from '../../shared/errors.js';
+import { badRequest, conflict, forbidden, notFound, unauthorized } from '../../shared/errors.js';
 import type { RequestMeta } from '../../shared/request-meta.js';
 import type { AuditService } from '../audit/audit.service.js';
-import type { HeartbeatBody, PairDeviceBody } from './device.schemas.js';
+import type { HeartbeatBody, PairDeviceBody, SmsIngestBody, TerminalResultBody } from './device.schemas.js';
+import { parseCommandPayload } from './commands.js';
 import type { DeviceEvent, DeviceEventBus } from './event-bus.js';
 
 type DeviceRow = typeof devices.$inferSelect;
@@ -17,7 +19,7 @@ export const PAIRING_TTL_SECONDS = 600;
 
 export interface DeviceServiceDeps {
   db: Database;
-  env: Pick<Env, 'DEVICE_PRESENCE_TTL_SECONDS'>;
+  env: Pick<Env, 'DEVICE_PRESENCE_TTL_SECONDS' | 'ENCRYPTION_KEY'>;
   audit: AuditService;
   bus: DeviceEventBus;
 }
@@ -42,6 +44,26 @@ export interface PublicDevice {
   pingMs: number | null;
   reconnectionAttempts: number;
   simInfo: Record<string, unknown>;
+  flashlightOn: boolean | null;
+  bluetoothEnabled: boolean | null;
+  wifiEnabled: boolean | null;
+  mobileDataEnabled: boolean | null;
+  hotspotEnabled: boolean | null;
+  internetAvailable: boolean | null;
+  wifiSignalDbm: number | null;
+  cellularSignalDbm: number | null;
+  serviceRunning: boolean | null;
+  termuxInstalled: boolean | null;
+  termuxApiInstalled: boolean | null;
+  termuxBridgeReady: boolean | null;
+  termuxVersion: string | null;
+  termuxStatus: Record<string, unknown>;
+  permissions: Record<string, unknown>;
+  installedApps: unknown[];
+  appsReportedAt: string | null;
+  smsEnabled: boolean;
+  smsPermission: boolean;
+  smsLastSyncedAt: string | null;
   lastSeenAt: string | null;
   pairedAt: string;
   revokedAt: string | null;
@@ -61,6 +83,30 @@ export interface PublicCommand {
   updatedAt: string;
   dispatchedAt: string | null;
   completedAt: string | null;
+}
+
+export interface PublicTerminalRun {
+  id: string;
+  deviceId: string;
+  commandId: string | null;
+  command: string;
+  status: string;
+  exitCode: number | null;
+  stdout: string | null;
+  stderr: string | null;
+  errorMessage: string | null;
+  createdAt: string;
+  startedAt: string | null;
+  completedAt: string | null;
+}
+
+export interface PublicSmsMessage {
+  id: string;
+  sender: string;
+  body: string;
+  direction: string;
+  receivedAt: string;
+  syncedAt: string;
 }
 
 export interface HeartbeatResult extends PublicDevice {
@@ -99,11 +145,48 @@ export function createDeviceService(deps: DeviceServiceDeps) {
       pingMs: row.pingMs,
       reconnectionAttempts: row.reconnectionAttempts,
       simInfo: (row.simInfo as Record<string, unknown>) ?? {},
+      flashlightOn: row.flashlightOn,
+      bluetoothEnabled: row.bluetoothEnabled,
+      wifiEnabled: row.wifiEnabled,
+      mobileDataEnabled: row.mobileDataEnabled,
+      hotspotEnabled: row.hotspotEnabled,
+      internetAvailable: row.internetAvailable,
+      wifiSignalDbm: row.wifiSignalDbm,
+      cellularSignalDbm: row.cellularSignalDbm,
+      serviceRunning: row.serviceRunning,
+      termuxInstalled: row.termuxInstalled,
+      termuxApiInstalled: row.termuxApiInstalled,
+      termuxBridgeReady: row.termuxBridgeReady,
+      termuxVersion: row.termuxVersion,
+      termuxStatus: (row.termuxStatus as Record<string, unknown>) ?? {},
+      permissions: (row.permissions as Record<string, unknown>) ?? {},
+      installedApps: (row.installedApps as unknown[]) ?? [],
+      appsReportedAt: row.appsReportedAt?.toISOString() ?? null,
+      smsEnabled: row.smsEnabled,
+      smsPermission: row.smsPermission,
+      smsLastSyncedAt: row.smsLastSyncedAt?.toISOString() ?? null,
       lastSeenAt: row.lastSeenAt?.toISOString() ?? null,
       pairedAt: row.pairedAt.toISOString(),
       revokedAt: row.revokedAt?.toISOString() ?? null,
       createdAt: row.createdAt.toISOString(),
       updatedAt: row.updatedAt.toISOString(),
+    };
+  }
+
+  function toPublicTerminalRun(row: typeof terminalRuns.$inferSelect): PublicTerminalRun {
+    return {
+      id: row.id,
+      deviceId: row.deviceId,
+      commandId: row.commandId,
+      command: row.command,
+      status: row.status,
+      exitCode: row.exitCode,
+      stdout: row.stdout,
+      stderr: row.stderr,
+      errorMessage: row.errorMessage,
+      createdAt: row.createdAt.toISOString(),
+      startedAt: row.startedAt?.toISOString() ?? null,
+      completedAt: row.completedAt?.toISOString() ?? null,
     };
   }
 
@@ -353,13 +436,13 @@ export function createDeviceService(deps: DeviceServiceDeps) {
     return toPublicDevice(row);
   }
 
-  async function authenticateDevice(token: string): Promise<{ id: string; ownerId: string; deviceUid: string } | null> {
+  async function authenticateDevice(token: string): Promise<{ id: string; ownerId: string; deviceUid: string; smsEnabled: boolean } | null> {
     if (token.length < 20 || token.length > 200) {
       return null;
     }
     const row = (
       await db
-        .select({ id: devices.id, ownerId: devices.ownerId, deviceUid: devices.deviceUid })
+        .select({ id: devices.id, ownerId: devices.ownerId, deviceUid: devices.deviceUid, smsEnabled: devices.smsEnabled })
         .from(devices)
         .where(and(eq(devices.credentialHash, sha256Hex(token)), eq(devices.status, 'active')))
         .limit(1)
@@ -394,6 +477,28 @@ export function createDeviceService(deps: DeviceServiceDeps) {
     if (input.simInfo !== undefined) {
       changes.simInfo = input.simInfo as Record<string, unknown>;
     }
+    if (input.flashlightOn !== undefined) changes.flashlightOn = input.flashlightOn;
+    if (input.bluetoothEnabled !== undefined) changes.bluetoothEnabled = input.bluetoothEnabled;
+    if (input.wifiEnabled !== undefined) changes.wifiEnabled = input.wifiEnabled;
+    if (input.mobileDataEnabled !== undefined) changes.mobileDataEnabled = input.mobileDataEnabled;
+    if (input.hotspotEnabled !== undefined) changes.hotspotEnabled = input.hotspotEnabled;
+    if (input.internetAvailable !== undefined) changes.internetAvailable = input.internetAvailable;
+    if (input.wifiSignalDbm !== undefined) changes.wifiSignalDbm = input.wifiSignalDbm;
+    if (input.cellularSignalDbm !== undefined) changes.cellularSignalDbm = input.cellularSignalDbm;
+    if (input.serviceRunning !== undefined) changes.serviceRunning = input.serviceRunning;
+    if (input.permissions !== undefined) changes.permissions = input.permissions;
+    if (input.smsPermission !== undefined) changes.smsPermission = input.smsPermission;
+    if (input.installedApps !== undefined) {
+      changes.installedApps = input.installedApps;
+      changes.appsReportedAt = now;
+    }
+    if (input.termux !== undefined) {
+      if (input.termux.installed !== undefined) changes.termuxInstalled = input.termux.installed;
+      if (input.termux.apiInstalled !== undefined) changes.termuxApiInstalled = input.termux.apiInstalled;
+      if (input.termux.bridgeReady !== undefined) changes.termuxBridgeReady = input.termux.bridgeReady;
+      if (input.termux.version !== undefined) changes.termuxVersion = input.termux.version;
+      changes.termuxStatus = input.termux as Record<string, unknown>;
+    }
 
     const updated = await db.update(devices).set(changes).where(eq(devices.id, before.id)).returning();
     const row = updated[0] as DeviceRow;
@@ -422,6 +527,26 @@ export function createDeviceService(deps: DeviceServiceDeps) {
       await recordEvent(ownerId, row, 'sim_info_updated', 'SIM information updated', {
         simInfo: input.simInfo,
       });
+    }
+
+    if (input.termux !== undefined && input.termux.bridgeReady !== undefined && input.termux.bridgeReady !== before.termuxBridgeReady) {
+      await recordEvent(
+        ownerId,
+        row,
+        'termux_status',
+        input.termux.bridgeReady ? 'Termux bridge ready' : 'Termux bridge not ready',
+        { termux: input.termux },
+      );
+    }
+
+    if (input.smsPermission !== undefined && input.smsPermission !== before.smsPermission) {
+      await recordEvent(
+        ownerId,
+        row,
+        'device_state_updated',
+        input.smsPermission ? 'SMS permission granted on the device' : 'SMS permission revoked on the device',
+        { smsPermission: input.smsPermission },
+      );
     }
 
     // Dispatch pending commands to the device via the heartbeat response.
@@ -523,14 +648,6 @@ export function createDeviceService(deps: DeviceServiceDeps) {
     return rows.length;
   }
 
-  const ALLOWED_COMMAND_TYPES = new Set([
-    'request_service_start',
-    'request_service_stop',
-    'request_connection_recovery',
-    'refresh_status',
-    'get_sim_info',
-  ]);
-
   async function queueCommand(
     ownerId: string,
     deviceId: string,
@@ -539,9 +656,7 @@ export function createDeviceService(deps: DeviceServiceDeps) {
     requestedBy: string | null = null,
     meta?: RequestMeta,
   ): Promise<PublicCommand> {
-    if (!ALLOWED_COMMAND_TYPES.has(type)) {
-      throw badRequest('invalid_command_type', 'Command type is not allowed');
-    }
+    const normalizedPayload = parseCommandPayload(type, payload);
     const device = (
       await db.select().from(devices).where(and(eq(devices.ownerId, ownerId), eq(devices.id, deviceId))).limit(1)
     )[0];
@@ -557,7 +672,7 @@ export function createDeviceService(deps: DeviceServiceDeps) {
         ownerId,
         deviceId,
         type,
-        payload,
+        payload: normalizedPayload,
         status: 'pending',
         requestedBy,
       })
@@ -573,7 +688,7 @@ export function createDeviceService(deps: DeviceServiceDeps) {
     await recordEvent(ownerId, device, 'command_queued', `Command queued: ${type}`, {
       commandId: row.id,
       type,
-      payload,
+      payload: normalizedPayload,
     });
     return toPublicCommand(row);
   }
@@ -643,7 +758,7 @@ export function createDeviceService(deps: DeviceServiceDeps) {
     ownerId: string,
     deviceId: string,
     commandId: string,
-    input: { status: 'completed' | 'failed'; result?: Record<string, unknown>; errorMessage?: string },
+    input: { status: 'running' | 'completed' | 'failed'; result?: Record<string, unknown>; errorMessage?: string },
   ): Promise<PublicCommand> {
     const existing = (
       await db
@@ -665,14 +780,15 @@ export function createDeviceService(deps: DeviceServiceDeps) {
       throw conflict('command_finished', 'This command has already finished');
     }
     const now = new Date();
+    const isFinal = input.status !== 'running';
     const updated = await db
       .update(deviceCommands)
       .set({
         status: input.status,
-        result: input.result ?? null,
+        result: input.result ?? existing.result ?? null,
         errorMessage: input.errorMessage ?? null,
         updatedAt: now,
-        completedAt: now,
+        completedAt: isFinal ? now : null,
       })
       .where(eq(deviceCommands.id, commandId))
       .returning();
@@ -680,6 +796,13 @@ export function createDeviceService(deps: DeviceServiceDeps) {
     const device = (
       await db.select().from(devices).where(eq(devices.id, deviceId)).limit(1)
     )[0];
+    if (device && input.status === 'running') {
+      await recordEvent(ownerId, device, 'command_running', `Command running: ${existing.type}`, {
+        commandId,
+        type: existing.type,
+      });
+      return toPublicCommand(row);
+    }
     if (device) {
       await audit.record({
         action: input.status === 'completed' ? 'device.command_completed' : 'device.command_failed',
@@ -695,6 +818,263 @@ export function createDeviceService(deps: DeviceServiceDeps) {
       );
     }
     return toPublicCommand(row);
+  }
+
+  // ---- Terminal (real Termux execution) -------------------------------------
+
+  async function requireActiveDevice(ownerId: string, deviceId: string): Promise<DeviceRow> {
+    const device = (
+      await db.select().from(devices).where(and(eq(devices.ownerId, ownerId), eq(devices.id, deviceId))).limit(1)
+    )[0];
+    if (!device) {
+      throw notFound('Device not found');
+    }
+    if (device.status !== 'active') {
+      throw conflict('device_revoked', 'This device is revoked');
+    }
+    return device;
+  }
+
+  async function queueTerminalCommand(
+    ownerId: string,
+    deviceId: string,
+    rawCommand: string,
+    meta?: RequestMeta,
+  ): Promise<PublicTerminalRun> {
+    await requireActiveDevice(ownerId, deviceId);
+    const command = rawCommand.trim();
+    if (command.length === 0) {
+      throw badRequest('invalid_command_payload', 'The terminal command is empty');
+    }
+    if (command.length > 2000) {
+      throw badRequest('invalid_command_payload', 'The terminal command is longer than 2000 characters');
+    }
+    const insertedRun = await db
+      .insert(terminalRuns)
+      .values({ ownerId, deviceId, command, status: 'pending' })
+      .returning();
+    const run = insertedRun[0] as typeof terminalRuns.$inferSelect;
+    const queued = await queueCommand(
+      ownerId,
+      deviceId,
+      'exec_termux',
+      { command, runId: run.id },
+      ownerId,
+      meta,
+    );
+    const updated = await db
+      .update(terminalRuns)
+      .set({ commandId: queued.id, status: 'dispatched' })
+      .where(eq(terminalRuns.id, run.id))
+      .returning();
+    await audit.record({
+      action: 'device.terminal_command_queued',
+      ownerId,
+      ipAddress: meta?.ipAddress ?? null,
+      userAgent: meta?.userAgent ?? null,
+      metadata: { deviceId, runId: run.id, commandId: queued.id },
+    });
+    return toPublicTerminalRun(updated[0] as typeof terminalRuns.$inferSelect);
+  }
+
+  async function listTerminalRuns(ownerId: string, deviceId: string, limit: number): Promise<PublicTerminalRun[]> {
+    await getDevice(ownerId, deviceId);
+    const rows = await db
+      .select()
+      .from(terminalRuns)
+      .where(and(eq(terminalRuns.ownerId, ownerId), eq(terminalRuns.deviceId, deviceId)))
+      .orderBy(desc(terminalRuns.createdAt))
+      .limit(limit);
+    return rows.map((row) => toPublicTerminalRun(row as typeof terminalRuns.$inferSelect));
+  }
+
+  async function getTerminalRun(ownerId: string, runId: string): Promise<PublicTerminalRun> {
+    const row = (
+      await db
+        .select()
+        .from(terminalRuns)
+        .where(and(eq(terminalRuns.ownerId, ownerId), eq(terminalRuns.id, runId)))
+        .limit(1)
+    )[0] as typeof terminalRuns.$inferSelect | undefined;
+    if (!row) {
+      throw notFound('Terminal run not found');
+    }
+    return toPublicTerminalRun(row);
+  }
+
+  // Called by the paired device when Termux returns the execution result.
+  async function reportTerminalResult(
+    ownerId: string,
+    deviceId: string,
+    input: TerminalResultBody,
+  ): Promise<PublicTerminalRun> {
+    const existing = (
+      await db
+        .select()
+        .from(terminalRuns)
+        .where(and(eq(terminalRuns.ownerId, ownerId), eq(terminalRuns.deviceId, deviceId), eq(terminalRuns.id, input.runId)))
+        .limit(1)
+    )[0] as typeof terminalRuns.$inferSelect | undefined;
+    if (!existing) {
+      throw notFound('Terminal run not found');
+    }
+    const now = new Date();
+    const isFinal = input.status !== 'running';
+    const updated = await db
+      .update(terminalRuns)
+      .set({
+        status: input.status,
+        exitCode: input.exitCode ?? existing.exitCode,
+        stdout: input.stdout ?? existing.stdout,
+        stderr: input.stderr ?? existing.stderr,
+        errorMessage: input.errorMessage ?? existing.errorMessage,
+        startedAt: existing.startedAt ?? (input.status === 'running' ? now : existing.startedAt),
+        completedAt: isFinal ? now : null,
+      })
+      .where(eq(terminalRuns.id, existing.id))
+      .returning();
+    const row = updated[0] as typeof terminalRuns.$inferSelect;
+
+    if (existing.commandId) {
+      await db
+        .update(deviceCommands)
+        .set({
+          status: input.status,
+          result: {
+            exitCode: input.exitCode ?? null,
+            stdout: input.stdout ?? null,
+            stderr: input.stderr ?? null,
+            runId: existing.id,
+          },
+          errorMessage: input.errorMessage ?? null,
+          updatedAt: now,
+          completedAt: isFinal ? now : null,
+        })
+        .where(eq(deviceCommands.id, existing.commandId));
+    }
+
+    const device = (await db.select().from(devices).where(eq(devices.id, deviceId)).limit(1))[0];
+    if (device && isFinal) {
+      await recordEvent(
+        ownerId,
+        device,
+        input.status === 'completed' ? 'command_completed' : 'command_failed',
+        input.status === 'completed' ? 'Termux command completed' : 'Termux command failed',
+        { runId: row.id, exitCode: input.exitCode ?? null, errorMessage: input.errorMessage ?? null },
+      );
+    }
+    return toPublicTerminalRun(row);
+  }
+
+  // ---- SMS (owner-consented, encrypted at rest) -----------------------------
+
+  const smsContext = (deviceId: string): string => `sms:${deviceId}`;
+
+  async function ingestSms(
+    ownerId: string,
+    deviceId: string,
+    smsEnabled: boolean,
+    input: SmsIngestBody,
+  ): Promise<{ stored: number; received: number }> {
+    if (!smsEnabled) {
+      throw forbidden('sms_sync_disabled', 'SMS sync is disabled for this device');
+    }
+    const device = (await db.select().from(devices).where(eq(devices.id, deviceId)).limit(1))[0];
+    if (!device) {
+      throw notFound('Device not found');
+    }
+    let stored = 0;
+    for (const message of input.messages) {
+      const receivedAt = new Date(message.receivedAt);
+      if (Number.isNaN(receivedAt.getTime())) {
+        continue;
+      }
+      const context = smsContext(deviceId);
+      const inserted = await db
+        .insert(smsMessages)
+        .values({
+          ownerId,
+          deviceId,
+          deviceMessageId: message.id,
+          senderEnc: encryptString(message.sender, env.ENCRYPTION_KEY, context),
+          bodyEnc: encryptString(message.body, env.ENCRYPTION_KEY, context),
+          direction: message.direction,
+          receivedAt,
+        })
+        .onConflictDoNothing()
+        .returning();
+      if (inserted.length > 0) {
+        stored += 1;
+      }
+    }
+    await db
+      .update(devices)
+      .set({ smsLastSyncedAt: new Date(), smsPermission: true, updatedAt: new Date() })
+      .where(eq(devices.id, deviceId));
+    if (stored > 0) {
+      await recordEvent(ownerId, device, 'sms_synced', `SMS synced: ${stored} new message(s)`, { stored });
+    }
+    return { stored, received: input.messages.length };
+  }
+
+  async function listSms(ownerId: string, deviceId: string, limit: number): Promise<PublicSmsMessage[]> {
+    await getDevice(ownerId, deviceId);
+    const rows = await db
+      .select()
+      .from(smsMessages)
+      .where(and(eq(smsMessages.ownerId, ownerId), eq(smsMessages.deviceId, deviceId)))
+      .orderBy(desc(smsMessages.receivedAt))
+      .limit(limit);
+    const context = smsContext(deviceId);
+    return rows.map((row) => {
+      let sender = '';
+      let body = '';
+      try {
+        sender = decryptString(row.senderEnc, env.ENCRYPTION_KEY, context);
+        body = decryptString(row.bodyEnc, env.ENCRYPTION_KEY, context);
+      } catch {
+        body = '[unreadable: encryption key changed]';
+      }
+      return {
+        id: row.id,
+        sender,
+        body,
+        direction: row.direction,
+        receivedAt: row.receivedAt.toISOString(),
+        syncedAt: row.createdAt.toISOString(),
+      };
+    });
+  }
+
+  async function setSmsSync(
+    ownerId: string,
+    deviceId: string,
+    enabled: boolean,
+    meta?: RequestMeta,
+  ): Promise<{ device: PublicDevice; command: PublicCommand }> {
+    const device = await requireActiveDevice(ownerId, deviceId);
+    const updated = await db
+      .update(devices)
+      .set({ smsEnabled: enabled, updatedAt: new Date() })
+      .where(eq(devices.id, device.id))
+      .returning();
+    const row = updated[0] as DeviceRow;
+    const command = await queueCommand(ownerId, deviceId, 'set_sms_sync', { enabled }, ownerId, meta);
+    await audit.record({
+      action: 'device.sms_sync_changed',
+      ownerId,
+      ipAddress: meta?.ipAddress ?? null,
+      userAgent: meta?.userAgent ?? null,
+      metadata: { deviceId, enabled },
+    });
+    await recordEvent(
+      ownerId,
+      row,
+      'sms_sync_changed',
+      enabled ? 'SMS sync enabled by the owner' : 'SMS sync disabled by the owner',
+      { enabled },
+    );
+    return { device: toPublicDevice(row), command };
   }
 
   return {
@@ -715,5 +1095,12 @@ export function createDeviceService(deps: DeviceServiceDeps) {
     getCommand,
     cancelCommand,
     reportCommandResult,
+    queueTerminalCommand,
+    listTerminalRuns,
+    getTerminalRun,
+    reportTerminalResult,
+    ingestSms,
+    listSms,
+    setSmsSync,
   };
 }

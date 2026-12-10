@@ -1,13 +1,15 @@
 package com.nexora.app
 
+import android.Manifest
 import android.app.Activity
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
-import android.view.View
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -25,6 +27,9 @@ class MainActivity : Activity() {
     private lateinit var syncText: TextView
     private lateinit var lastSuccessText: TextView
     private lateinit var reconnectText: TextView
+    private lateinit var termuxText: TextView
+    private lateinit var smsText: TextView
+    private lateinit var permissionText: TextView
     private lateinit var logText: TextView
     private val handler = Handler(Looper.getMainLooper())
     private val refreshRunnable = object : Runnable {
@@ -37,23 +42,35 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Prefs.init(this)
-        if (android.os.Build.VERSION.SDK_INT >= 33) {
-            if (checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-                requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 1001)
-            }
-        }
         Logger.listener = { line -> runOnUiThread { appendLog(line) } }
         if (!Prefs.isConfigured) {
             showSetup()
-        } else {
-            showStatus()
-            startService()
+            return
+        }
+        showStatus()
+        startService()
+        handleIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleIntent(intent)
+    }
+
+    private fun handleIntent(intent: Intent?) {
+        if (intent?.getStringExtra("request") == "sms") {
+            Prefs.pendingPermission = ""
+            if (!SmsSync.hasPermission(this)) requestMissingPermissions()
+            else Logger.log("SMS permission is already granted")
         }
     }
 
     override fun onResume() {
         super.onResume()
-        if (Prefs.isConfigured) handler.post(refreshRunnable)
+        if (Prefs.isConfigured) {
+            handler.post(refreshRunnable)
+            updateStatus()
+        }
     }
 
     override fun onPause() {
@@ -61,9 +78,16 @@ class MainActivity : Activity() {
         handler.removeCallbacks(refreshRunnable)
     }
 
+    // ---- Setup -----------------------------------------------------------------
+
     private fun showSetup() {
-        val layout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(32, 32, 32, 32); setBackgroundColor(Color.BLACK) }
-        val title = TextView(this).apply { text = "NEXORA"; textSize = 22f; setTextColor(Color.WHITE) }
+        val layout = column()
+        val title = TextView(this).apply { text = "NEXORA setup"; textSize = 22f; setTextColor(Color.WHITE) }
+        val intro = TextView(this).apply {
+            text = "Pair this phone with your NEXORA server. Create a pairing code in the NEXORA website, then enter it here."
+            textSize = 14f
+            setTextColor(Color.LTGRAY)
+        }
         val server = EditText(this).apply { hint = "Server URL (https://...)"; setTextColor(Color.WHITE) }
         val code = EditText(this).apply { hint = "Pairing code"; setTextColor(Color.WHITE) }
         val name = EditText(this).apply { hint = "Device name"; setTextColor(Color.WHITE) }
@@ -86,42 +110,87 @@ class MainActivity : Activity() {
                     Prefs.deviceToken = result.deviceToken
                     Prefs.deviceName = devName
                     Prefs.deviceUid = uid
+                    Prefs.authFailed = false
                     Logger.log("Device Registered")
-                    Logger.log("Authentication Successful")
-                    runOnUiThread { showStatus(); startService() }
+                    runOnUiThread {
+                        showStatus()
+                        requestMissingPermissions()
+                        startService()
+                    }
                 } catch (e: Exception) {
                     Logger.log("Registration failed: ${e.message}")
                 }
             }.start()
         }
+        val permissions = TextView(this).apply {
+            text = "Next steps:\n" +
+                "1. Grant the Android permissions when NEXORA asks. They are needed for battery, flashlight, network and SMS.\n" +
+                "2. Install Termux from F-Droid.\n" +
+                "3. In Termux run: echo allow-external-apps=true >> ~/.termux/termux.properties && termux-reload-settings\n" +
+                "4. Allow NEXORA to run commands in Termux: Android Settings > Apps > NEXORA > Permissions > Additional permissions.\n" +
+                "5. Set battery optimisation to Unrestricted for NEXORA so the service keeps running."
+            textSize = 13f
+            setTextColor(Color.LTGRAY)
+            setPadding(0, 24, 0, 0)
+        }
         layout.addView(title)
+        layout.addView(intro)
         layout.addView(server)
         layout.addView(code)
         layout.addView(name)
         layout.addView(button)
+        layout.addView(permissions)
         setContentView(layout)
     }
 
+    // ---- Status ----------------------------------------------------------------
+
     private fun showStatus() {
-        val layout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(32, 32, 32, 32); setBackgroundColor(Color.BLACK) }
+        val layout = column()
         val title = TextView(this).apply { text = "NEXORA"; textSize = 24f; setTextColor(Color.WHITE); gravity = Gravity.CENTER }
-        statusText = label("CONNECTION STATUS", "unknown")
+        statusText = label("CONNECTION STATUS", "starting")
         serverText = label("SERVER STATUS", "unknown")
         pingText = label("PING (ms)", "—")
         networkText = label("NETWORK TYPE", "—")
-        batteryText = label("BATTERY LEVEL", "—")
-        deviceText = label("DEVICE STATUS", "—")
+        batteryText = label("BATTERY", "—")
+        deviceText = label("SERVICE", "running")
         lastSuccessText = label("LAST SUCCESSFUL CONNECTION", "—")
         syncText = label("LAST SYNC", "—")
         reconnectText = label("RECONNECTION ATTEMPTS", "0")
+        termuxText = label("TERMUX", "checking…")
+        smsText = label("SMS SYNC", "off")
+        permissionText = TextView(this).apply { textSize = 13f; setTextColor(Color.LTGRAY) }
 
-        val startBtn = Button(this).apply { text = "Start service" }
-        val stopBtn = Button(this).apply { text = "Stop service" }
+        val grantBtn = Button(this).apply { text = "Grant missing permissions" }
+        grantBtn.setOnClickListener { requestMissingPermissions() }
+
+        val termuxBtn = Button(this).apply { text = "Open Termux setup" }
+        termuxBtn.setOnClickListener {
+            val opened = TermuxBridge.openTermux(this)
+            Logger.log(if (opened) "Termux opened" else "Termux is not installed")
+        }
+
+        val smsBtn = Button(this).apply { text = "Turn SMS sync on/off" }
+        smsBtn.setOnClickListener {
+            if (!Prefs.smsEnabled) {
+                if (!SmsSync.hasPermission(this)) {
+                    Logger.log("Grant SMS permission first")
+                    requestMissingPermissions()
+                    return@setOnClickListener
+                }
+                Prefs.smsEnabled = true
+                Logger.log("SMS sync turned on. The server switch also controls this.")
+            } else {
+                Prefs.smsEnabled = false
+                Logger.log("SMS sync turned off")
+            }
+        }
+
+        val startBtn = Button(this).apply { text = "Start background service" }
+        startBtn.setOnClickListener { startService() }
+
         logText = TextView(this).apply { textSize = 12f; setTextColor(Color.LTGRAY) }
         val scroll = ScrollView(this).apply { addView(logText) }
-
-        startBtn.setOnClickListener { startService() }
-        stopBtn.setOnClickListener { stopService() }
 
         layout.addView(title)
         layout.addView(statusText)
@@ -133,12 +202,23 @@ class MainActivity : Activity() {
         layout.addView(lastSuccessText)
         layout.addView(syncText)
         layout.addView(reconnectText)
+        layout.addView(termuxText)
+        layout.addView(smsText)
+        layout.addView(permissionText)
+        layout.addView(grantBtn)
+        layout.addView(termuxBtn)
+        layout.addView(smsBtn)
         layout.addView(startBtn)
-        layout.addView(stopBtn)
         layout.addView(scroll)
         setContentView(layout)
         for (line in Logger.all()) appendLog(line)
         updateStatus()
+    }
+
+    private fun column(): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(32, 32, 32, 32)
+        setBackgroundColor(Color.BLACK)
     }
 
     private fun label(name: String, value: String): TextView {
@@ -158,24 +238,81 @@ class MainActivity : Activity() {
         serverText.setTextColor(AppStatus.colorFor(if (AppStatus.serverStatus == "online") "connected" else "disconnected"))
         pingText.text = "PING (ms): ${if (AppStatus.pingMs < 0) "—" else AppStatus.pingMs}"
         networkText.text = "NETWORK TYPE: ${AppStatus.networkType}"
-        batteryText.text = "BATTERY LEVEL: ${AppStatus.batteryLevel}%"
-        deviceText.text = "DEVICE STATUS: ${AppStatus.deviceStatus}"
+        batteryText.text = "BATTERY: ${AppStatus.batteryLevel}%${if (AppStatus.charging) " (charging)" else ""}"
+        deviceText.text = "SERVICE: ${if (AppStatus.serviceRunning) "running" else "stopped"}"
         syncText.text = "LAST SYNC: ${AppStatus.lastSync}"
         lastSuccessText.text = "LAST SUCCESSFUL CONNECTION: ${AppStatus.lastSuccessfulConnection}"
         reconnectText.text = "RECONNECTION ATTEMPTS: ${AppStatus.reconnectionAttempts}"
-        lastSuccessText.setTextColor(AppStatus.colorFor(if (AppStatus.lastSuccessfulConnection == "—") "unknown" else "connected"))
+        val termux = TermuxBridge.status(this)
+        termuxText.text = "TERMUX: " + when {
+            !termux.optBoolean("installed") -> "not installed — install from F-Droid"
+            !termux.optBoolean("runCommandPermission") -> "installed, permission missing"
+            !termux.optBoolean("bridgeReady") -> "installed, bridge not ready"
+            else -> "ready (v${termux.optString("version", "?")})"
+        }
+        termuxText.setTextColor(AppStatus.colorFor(if (termux.optBoolean("bridgeReady")) "connected" else "disconnected"))
+        smsText.text = "SMS SYNC: " + when {
+            !Prefs.smsEnabled -> "off"
+            !SmsSync.hasPermission(this) -> "on, permission missing"
+            else -> "on"
+        }
+        smsText.setTextColor(AppStatus.colorFor(if (Prefs.smsEnabled && SmsSync.hasPermission(this)) "connected" else "disconnected"))
+        permissionText.text = permissionSummary()
+        if (AppStatus.lastError.isNotBlank()) {
+            permissionText.append("\nLast error: ${AppStatus.lastError}")
+        }
+    }
+
+    private fun permissionSummary(): String {
+        val snapshot = DeviceControl.permissionSnapshot(this)
+        val names = listOf("CAMERA", "READ_SMS", "RECEIVE_SMS", "READ_PHONE_STATE", "BLUETOOTH_CONNECT", "POST_NOTIFICATIONS", "RUN_COMMAND")
+        val lines = mutableListOf<String>()
+        for (name in names) {
+            val key = when (name) {
+                "RUN_COMMAND" -> "RUN_COMMAND"
+                else -> name
+            }
+            val granted = when (name) {
+                "RUN_COMMAND" -> TermuxBridge.hasRunCommandPermission(this)
+                "READ_PHONE_STATE" -> DeviceControl.hasPermission(this, Manifest.permission.READ_PHONE_STATE)
+                "CAMERA" -> DeviceControl.hasPermission(this, Manifest.permission.CAMERA)
+                "READ_SMS" -> SmsSync.hasPermission(this)
+                "RECEIVE_SMS" -> DeviceControl.hasPermission(this, Manifest.permission.RECEIVE_SMS)
+                "POST_NOTIFICATIONS" -> Build.VERSION.SDK_INT < 33 || DeviceControl.hasPermission(this, Manifest.permission.POST_NOTIFICATIONS)
+                "BLUETOOTH_CONNECT" -> Build.VERSION.SDK_INT < 31 || DeviceControl.hasPermission(this, Manifest.permission.BLUETOOTH_CONNECT)
+                else -> snapshot.optBoolean(key)
+            }
+            lines.add("$name: ${if (granted) "granted" else "missing"}")
+        }
+        return "PERMISSIONS\n" + lines.joinToString("\n")
+    }
+
+    private fun requestMissingPermissions() {
+        if (!Prefs.isConfigured) return
+        val missing = DeviceControl.permissionsToRequest().filter {
+            checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED
+        }
+        if (missing.isEmpty()) {
+            Logger.log("All requested Android permissions are granted")
+            return
+        }
+        Logger.log("Requesting ${missing.size} permission(s)")
+        requestPermissions(missing.toTypedArray(), 1002)
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        for (i in permissions.indices) {
+            val granted = grantResults.getOrNull(i) == PackageManager.PERMISSION_GRANTED
+            Logger.log("Permission ${permissions[i].substringAfterLast('.')}: ${if (granted) "granted" else "denied"}")
+        }
+        updateStatus()
     }
 
     private fun startService() {
         val intent = Intent(this, NexoraService::class.java)
-        startForegroundService(intent)
-        statusText.text = "CONNECTION STATUS: starting"
-    }
-
-    private fun stopService() {
-        val intent = Intent(this, NexoraService::class.java).apply { action = NexoraService.ACTION_STOP }
-        startService(intent)
-        statusText.text = "CONNECTION STATUS: stopped"
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(intent) else startService(intent)
+        if (::statusText.isInitialized) statusText.text = "CONNECTION STATUS: starting"
     }
 
     private fun appendLog(line: String) {

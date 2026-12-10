@@ -37,4 +37,34 @@ object Prefs {
     var lastSuccessfulConnectionAt: Long
         get() = prefs.getLong("last_successful_connection_at", 0L)
         set(value) = prefs.edit().putLong("last_successful_connection_at", value).apply()
+
+    /** The server rejected the device token. Re-pairing is required; recovery stops retrying. */
+    var authFailed: Boolean
+        get() = prefs.getBoolean("auth_failed", false)
+        set(value) = prefs.edit().putBoolean("auth_failed", value).apply()
+
+    /** Owner-controlled SMS sync switch. Off by default. */
+    var smsEnabled: Boolean
+        get() = prefs.getBoolean("sms_enabled", false)
+        set(value) = prefs.edit().putBoolean("sms_enabled", value).apply()
+
+    /** Newest SMS timestamp already sent, so each sync only sends new messages. */
+    var lastSmsTimestamp: Long
+        get() = prefs.getLong("last_sms_timestamp", 0L)
+        set(value) = prefs.edit().putLong("last_sms_timestamp", value).apply()
+
+    /** A permission dialog was requested by the website; MainActivity shows it on next resume. */
+    var pendingPermission: String
+        get() = prefs.getString("pending_permission", "") ?: ""
+        set(value) = prefs.edit().putString("pending_permission", value).apply()
+
+    /** Command results that could not be sent while offline. */
+    var outbox: String
+        get() = prefs.getString("outbox", "[]") ?: "[]"
+        set(value) = prefs.edit().putString("outbox", value).apply()
+
+    /** Last Termux bridge error reported by the Termux service, so setup problems are visible. */
+    var termuxError: String
+        get() = prefs.getString("termux_error", "") ?: ""
+        set(value) = prefs.edit().putString("termux_error", value).apply()
 }

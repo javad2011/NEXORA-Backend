@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { COMMAND_TYPES } from './commands.js';
 
 export const deviceIdSchema = z.string().uuid();
 
@@ -39,6 +40,27 @@ export const renameDeviceBodySchema = z
   })
   .strict();
 
+export const installedAppSchema = z
+  .object({
+    packageName: z.string().trim().min(1).max(200),
+    label: z.string().trim().max(200).default(''),
+    system: z.boolean().default(false),
+  })
+  .strict();
+
+export const termuxStatusSchema = z
+  .object({
+    installed: z.boolean().optional(),
+    apiInstalled: z.boolean().optional(),
+    bridgeReady: z.boolean().optional(),
+    version: z.string().trim().max(40).optional(),
+    runCommandPermission: z.boolean().optional(),
+    allowExternalApps: z.boolean().optional(),
+    lastError: z.string().trim().max(500).optional(),
+    checkedAt: z.string().trim().max(40).optional(),
+  })
+  .strict();
+
 export const heartbeatBodySchema = z
   .object({
     batteryLevel: z.number().int().min(0).max(100).optional(),
@@ -52,6 +74,19 @@ export const heartbeatBodySchema = z
     osVersion: z.string().trim().max(40).optional(),
     appVersion: z.string().trim().max(40).optional(),
     simInfo: z.record(z.string(), z.unknown()).optional(),
+    flashlightOn: z.boolean().optional(),
+    bluetoothEnabled: z.boolean().optional(),
+    wifiEnabled: z.boolean().optional(),
+    mobileDataEnabled: z.boolean().optional(),
+    hotspotEnabled: z.boolean().optional(),
+    internetAvailable: z.boolean().optional(),
+    wifiSignalDbm: z.number().int().min(-127).max(0).optional(),
+    cellularSignalDbm: z.number().int().min(-140).max(0).optional(),
+    serviceRunning: z.boolean().optional(),
+    termux: termuxStatusSchema.optional(),
+    permissions: z.record(z.string(), z.unknown()).optional(),
+    installedApps: z.array(installedAppSchema).max(500).optional(),
+    smsPermission: z.boolean().optional(),
   })
   .strict();
 
@@ -69,10 +104,16 @@ export const activityQuerySchema = z
         'battery_low',
         'command_queued',
         'command_dispatched',
+        'command_running',
         'command_completed',
         'command_failed',
         'command_cancelled',
         'sim_info_updated',
+        'terminal_command',
+        'sms_synced',
+        'sms_sync_changed',
+        'termux_status',
+        'device_state_updated',
       ])
       .optional(),
     deviceId: deviceIdSchema.optional(),
@@ -90,13 +131,7 @@ export type RenameDeviceBody = z.output<typeof renameDeviceBodySchema>;
 export type HeartbeatBody = z.output<typeof heartbeatBodySchema>;
 export type ActivityQuery = z.output<typeof activityQuerySchema>;
 
-export const commandTypeSchema = z.enum([
-  'request_service_start',
-  'request_service_stop',
-  'request_connection_recovery',
-  'refresh_status',
-  'get_sim_info',
-]);
+export const commandTypeSchema = z.enum(COMMAND_TYPES);
 
 export const queueCommandBodySchema = z
   .object({
@@ -107,9 +142,50 @@ export const queueCommandBodySchema = z
 
 export const commandResultBodySchema = z
   .object({
-    status: z.enum(['completed', 'failed']),
+    status: z.enum(['running', 'completed', 'failed']),
     result: z.record(z.string(), z.unknown()).optional(),
-    errorMessage: z.string().trim().max(500).optional(),
+    errorMessage: z.string().trim().max(2000).optional(),
+  })
+  .strict();
+
+export const terminalCommandBodySchema = z
+  .object({
+    command: z.string().trim().min(1).max(2000),
+  })
+  .strict();
+
+export const terminalResultBodySchema = z
+  .object({
+    runId: z.string().uuid(),
+    status: z.enum(['running', 'completed', 'failed']),
+    exitCode: z.number().int().min(-1).max(255).optional(),
+    stdout: z.string().max(20_000).optional(),
+    stderr: z.string().max(20_000).optional(),
+    errorMessage: z.string().trim().max(1000).optional(),
+  })
+  .strict();
+
+export const smsToggleBodySchema = z
+  .object({
+    enabled: z.boolean(),
+  })
+  .strict();
+
+export const smsIngestBodySchema = z
+  .object({
+    messages: z
+      .array(
+        z
+          .object({
+            id: z.string().trim().min(1).max(200),
+            sender: z.string().trim().max(120).default(''),
+            body: z.string().max(4000).default(''),
+            receivedAt: z.string().trim().min(1).max(40),
+            direction: z.enum(['inbox', 'sent']).default('inbox'),
+          })
+          .strict(),
+      )
+      .max(100),
   })
   .strict();
 
@@ -120,3 +196,6 @@ export const commandParamSchema = z
 
 export type CommandBody = z.output<typeof queueCommandBodySchema>;
 export type CommandResultBody = z.output<typeof commandResultBodySchema>;
+export type TerminalCommandBody = z.output<typeof terminalCommandBodySchema>;
+export type TerminalResultBody = z.output<typeof terminalResultBodySchema>;
+export type SmsIngestBody = z.output<typeof smsIngestBodySchema>;

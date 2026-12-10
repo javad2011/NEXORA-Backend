@@ -36,6 +36,13 @@
       "when": 1765504800000,
       "tag": "0004_phase2_connection",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1765591200000,
+      "tag": "0005_phase3_termux_control",
+      "breakpoints": true
     }
   ]
 }

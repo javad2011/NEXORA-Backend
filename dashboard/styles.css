@@ -159,6 +159,36 @@ main { width: min(1080px, 100%); margin: 0 auto; padding: 22px 18px 60px; flex: 
   .rename-input { max-width: 100%; }
 }
 
+.compact-row { margin: 0; }
+
+.terminal-input { display: flex; gap: 10px; margin-top: 16px; }
+.terminal-input input { flex: 1; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+
+.console {
+  margin: 14px 0 0; padding: 14px; border-radius: 12px;
+  background: #05090f; border: 1px solid var(--line);
+  font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: #cfe3ff; white-space: pre-wrap; word-break: break-word;
+  max-height: 360px; overflow: auto; min-height: 90px;
+}
+
+.terminal-history { cursor: pointer; align-items: center; }
+.terminal-history:hover { color: var(--accent); }
+.command-detail { color: var(--muted); font-size: 0.82rem; word-break: break-word; }
+
+.sms-list { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 10px; }
+.sms-item { background: #0b1321; border: 1px solid var(--line); border-radius: 12px; padding: 12px; }
+.sms-head { display: flex; justify-content: space-between; gap: 12px; }
+.sms-body { margin: 8px 0 0; white-space: pre-wrap; word-break: break-word; font-size: 0.9rem; }
+
+.app-list { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; max-height: 280px; overflow: auto; }
+.app-chip { font-size: 0.78rem; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 3px 10px; }
+
+.setup { margin-top: 12px; }
+.setup summary { cursor: pointer; color: var(--accent); font-size: 0.85rem; }
+.setup ol { margin: 10px 0 0; padding-inline-start: 20px; display: grid; gap: 6px; }
+code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.85em; background: #0b1321; padding: 1px 5px; border-radius: 5px; word-break: break-word; }
+
 .password-form {
   display: grid;
   gap: 12px;

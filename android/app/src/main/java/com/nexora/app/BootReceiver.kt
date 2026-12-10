@@ -3,15 +3,24 @@ package com.nexora.app
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action != Intent.ACTION_BOOT_COMPLETED) return
+        val action = intent.action
+        if (action != Intent.ACTION_BOOT_COMPLETED && action != Intent.ACTION_MY_PACKAGE_REPLACED) return
         Prefs.init(context)
-        if (Prefs.isConfigured) {
+        if (!Prefs.isConfigured || Prefs.authFailed) return
+        try {
             val serviceIntent = Intent(context, NexoraService::class.java)
-            context.startForegroundService(serviceIntent)
-            RecoveryScheduler.schedule(context)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                context.startForegroundService(serviceIntent)
+            } else {
+                context.startService(serviceIntent)
+            }
+        } catch (e: Exception) {
+            Logger.log("Boot start failed: ${e.message}")
         }
+        RecoveryScheduler.schedule(context)
     }
 }

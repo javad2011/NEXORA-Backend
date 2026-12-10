@@ -1,5 +1,6 @@
 package com.nexora.app
 
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.InputStreamReader
@@ -7,14 +8,14 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 object ApiClient {
+    private const val CONNECT_TIMEOUT_MS = 10_000
+    private const val READ_TIMEOUT_MS = 20_000
+
     data class PairResult(val deviceId: String, val deviceToken: String)
+    data class HeartbeatResult(val ok: Boolean, val statusCode: Int, val pendingCommands: JSONArray)
+    data class HttpResult(val ok: Boolean, val statusCode: Int, val body: String)
 
     fun pair(serverUrl: String, pairingCode: String, deviceUid: String, name: String): PairResult {
-        val url = URL("$serverUrl/api/v1/devices/pair")
-        val conn = url.openConnection() as HttpURLConnection
-        conn.requestMethod = "POST"
-        conn.setRequestProperty("Content-Type", "application/json")
-        conn.doOutput = true
         val body = JSONObject()
             .put("pairingCode", pairingCode)
             .put("deviceUid", deviceUid)
@@ -23,67 +24,79 @@ object ApiClient {
             .put("manufacturer", DeviceInfo.manufacturer())
             .put("model", DeviceInfo.model())
             .put("osVersion", DeviceInfo.androidVersion())
-            .toString()
-        conn.outputStream.use { it.write(body.toByteArray()) }
-        val code = conn.responseCode
-        val text = read(conn)
-        if (code !in 200..299) throw RuntimeException("Pair failed ($code): $text")
-        val json = JSONObject(text)
-        val device = json.getJSONObject("device")
-        return PairResult(device.getString("id"), json.getString("deviceToken"))
+        val result = post(serverUrl, "/api/v1/devices/pair", null, body)
+        if (!result.ok) throw RuntimeException("Pair failed (${result.statusCode}): ${result.body}")
+        val json = JSONObject(result.body)
+        return PairResult(json.getJSONObject("device").getString("id"), json.getString("deviceToken"))
     }
 
-    data class HeartbeatResult(val ok: Boolean, val statusCode: Int, val pingMs: Long, val pendingCommands: org.json.JSONArray)
-
-    fun heartbeat(serverUrl: String, token: String, battery: Int, charging: Boolean, network: Boolean, networkType: String, pingMs: Long, reconnectionAttempts: Int, simInfo: org.json.JSONObject): HeartbeatResult {
-        val url = URL("$serverUrl/api/v1/devices/heartbeat")
-        val conn = url.openConnection() as HttpURLConnection
-        conn.requestMethod = "POST"
-        conn.setRequestProperty("Content-Type", "application/json")
-        conn.setRequestProperty("x-device-token", token)
-        conn.doOutput = true
-        val body = JSONObject()
-            .put("batteryLevel", battery)
-            .put("charging", charging)
-            .put("networkAvailable", network)
-            .put("networkType", networkType)
-            .put("pingMs", pingMs)
-            .put("reconnectionAttempts", reconnectionAttempts)
-            .put("manufacturer", DeviceInfo.manufacturer())
-            .put("model", DeviceInfo.model())
-            .put("osVersion", DeviceInfo.androidVersion())
-            .put("simInfo", simInfo)
-            .toString()
-        conn.outputStream.use { it.write(body.toByteArray()) }
-        val code = conn.responseCode
-        val text = read(conn)
-        conn.disconnect()
-        if (code !in 200..299) return HeartbeatResult(false, code, pingMs, org.json.JSONArray())
-        val json = JSONObject(text)
-        val cmds = json.optJSONArray("pendingCommands") ?: org.json.JSONArray()
-        return HeartbeatResult(true, code, pingMs, cmds)
+    fun heartbeat(serverUrl: String, token: String, payload: JSONObject): HeartbeatResult {
+        val result = post(serverUrl, "/api/v1/devices/heartbeat", token, payload)
+        if (!result.ok) return HeartbeatResult(false, result.statusCode, JSONArray())
+        val json = JSONObject(result.body)
+        return HeartbeatResult(true, result.statusCode, json.optJSONArray("pendingCommands") ?: JSONArray())
     }
 
-    fun reportCommandResult(serverUrl: String, token: String, commandId: String, status: String, result: org.json.JSONObject?, errorMessage: String?): Boolean {
-        val url = URL("$serverUrl/api/v1/devices/commands/$commandId/result")
-        val conn = url.openConnection() as HttpURLConnection
-        conn.requestMethod = "POST"
-        conn.setRequestProperty("Content-Type", "application/json")
-        conn.setRequestProperty("x-device-token", token)
-        conn.doOutput = true
-        val body = JSONObject()
-            .put("status", status)
-            .apply { if (result != null) put("result", result) }
-            .apply { if (errorMessage != null) put("errorMessage", errorMessage) }
-            .toString()
-        conn.outputStream.use { it.write(body.toByteArray()) }
-        val code = conn.responseCode
-        conn.disconnect()
-        return code in 200..299
+    fun reportCommandResult(
+        serverUrl: String,
+        token: String,
+        commandId: String,
+        status: String,
+        result: JSONObject?,
+        errorMessage: String?,
+    ): Boolean {
+        val body = JSONObject().put("status", status)
+        if (result != null) body.put("result", result)
+        if (errorMessage != null) body.put("errorMessage", errorMessage.take(2000))
+        val response = post(serverUrl, "/api/v1/devices/commands/$commandId/result", token, body)
+        return response.ok
     }
 
-    private fun read(conn: HttpURLConnection): String {
-        val stream = if (conn.responseCode in 200..299) conn.inputStream else conn.errorStream
-        return BufferedReader(InputStreamReader(stream)).use { it.readText() }
+    fun reportTerminalResult(
+        serverUrl: String,
+        token: String,
+        runId: String,
+        status: String,
+        exitCode: Int?,
+        stdout: String?,
+        stderr: String?,
+        errorMessage: String?,
+    ): Boolean {
+        val body = JSONObject().put("status", status)
+        if (exitCode != null) body.put("exitCode", exitCode)
+        if (stdout != null) body.put("stdout", stdout.take(20_000))
+        if (stderr != null) body.put("stderr", stderr.take(20_000))
+        if (errorMessage != null) body.put("errorMessage", errorMessage.take(1000))
+        val response = post(serverUrl, "/api/v1/devices/terminal/$runId/result", token, body)
+        return response.ok
+    }
+
+    fun reportSms(serverUrl: String, token: String, messages: JSONArray): Boolean {
+        if (messages.length() == 0) return true
+        val response = post(serverUrl, "/api/v1/devices/sms", token, JSONObject().put("messages", messages))
+        return response.ok
+    }
+
+    fun post(serverUrl: String, path: String, token: String?, body: JSONObject): HttpResult {
+        var conn: HttpURLConnection? = null
+        try {
+            val url = URL(serverUrl.trimEnd('/') + path)
+            conn = url.openConnection() as HttpURLConnection
+            conn.requestMethod = "POST"
+            conn.connectTimeout = CONNECT_TIMEOUT_MS
+            conn.readTimeout = READ_TIMEOUT_MS
+            conn.setRequestProperty("Content-Type", "application/json")
+            if (token != null) conn.setRequestProperty("x-device-token", token)
+            conn.doOutput = true
+            val bytes = body.toString().toByteArray()
+            conn.setFixedLengthStreamingMode(bytes.size)
+            conn.outputStream.use { it.write(bytes) }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val text = if (stream == null) "" else BufferedReader(InputStreamReader(stream)).use { it.readText() }
+            return HttpResult(code in 200..299, code, text)
+        } finally {
+            conn?.disconnect()
+        }
     }
 }

@@ -1,15 +1,16 @@
 'use strict';
 
 const SESSION_KEY = 'nexora.session';
+const VIEWS = ['overview', 'devices', 'control', 'terminal', 'sms', 'live', 'logs', 'connection', 'sim', 'security'];
 const state = {
   accessToken: null,
   refreshToken: null,
   email: null,
   tokenExpiresAt: null,
   pairingCode: null,
-  deviceTokens: new Map(),
   sse: null,
-  logDeviceFilter: '',
+  activeView: 'overview',
+  pollTimer: null,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -18,12 +19,14 @@ const el = (tag, props = {}, ...children) => {
   for (const [key, value] of Object.entries(props)) {
     if (key === 'class') node.className = value;
     else if (key === 'text') node.textContent = value;
+    else if (key === 'html') node.innerHTML = value;
     else node.setAttribute(key, value);
   }
   for (const child of children) node.append(child);
   return node;
 };
 const fmt = (value) => (value ? new Date(value).toLocaleString() : '—');
+const yesNo = (value) => (value === null || value === undefined ? '—' : value ? 'yes' : 'no');
 
 let toastTimer = null;
 function toast(message, bad = false) {
@@ -50,8 +53,8 @@ function clearSession() {
   state.refreshToken = null;
   state.email = null;
   state.tokenExpiresAt = null;
-  state.deviceTokens.clear();
   stopLive();
+  stopPolling();
 }
 
 async function apiCall(path, { method = 'GET', body, headers = {}, retry = true } = {}) {
@@ -113,27 +116,48 @@ function showApp() {
   $('app-view').hidden = false;
   $('account-email').textContent = state.email ?? '';
   const route = location.hash.replace('#', '') || 'overview';
-  switchView(['overview','devices','live','logs','terminal','connection','sim','security'].includes(route) ? route : 'overview');
+  switchView(VIEWS.includes(route) ? route : 'overview');
   startLive();
 }
 
 function switchView(name) {
+  state.activeView = name;
   for (const button of document.querySelectorAll('.tab')) {
     button.setAttribute('aria-current', button.dataset.view === name ? 'page' : 'false');
   }
-  for (const id of ['overview','devices','live','logs','terminal','connection','sim','security']) {
+  for (const id of VIEWS) {
     const node = $(id);
     if (node) node.hidden = name !== id;
   }
   location.hash = name;
   if (name === 'overview') loadOverview();
   else if (name === 'devices') loadDevices();
+  else if (name === 'control') loadControl();
+  else if (name === 'terminal') loadTerminal();
+  else if (name === 'sms') loadSms();
   else if (name === 'live') renderLiveStatus();
   else if (name === 'logs') loadLogs();
-  else if (name === 'terminal') loadTerminal();
   else if (name === 'connection') loadConnection();
   else if (name === 'sim') loadSim();
   else if (name === 'security') loadSecurity();
+  schedulePolling(name);
+}
+
+function schedulePolling(view) {
+  stopPolling();
+  if (!['control', 'terminal', 'sms', 'connection'].includes(view)) return;
+  state.pollTimer = setInterval(() => {
+    if ($('app-view').hidden) return;
+    if (view === 'control') loadControl(true);
+    else if (view === 'terminal') loadTerminal(true);
+    else if (view === 'sms') loadSms(true);
+    else if (view === 'connection') loadConnection(true);
+  }, 5000);
+}
+
+function stopPolling() {
+  if (state.pollTimer) clearInterval(state.pollTimer);
+  state.pollTimer = null;
 }
 
 function activityRow(label, value, tone) {
@@ -148,6 +172,12 @@ function eventRow(event) {
   const item = el('li', {});
   item.append(el('b', { text: fmt(event.createdAt) + ' ' }), el('span', { text: `[${event.type}] ${event.deviceName}: ${event.message}` }));
   return item;
+}
+
+function statusPill(status) {
+  const tone = status === 'completed' ? 'ok' : status === 'failed' || status === 'cancelled' ? 'bad' : 'warn';
+  const label = status === 'dispatched' ? 'delivered' : status;
+  return el('span', { class: `pill ${tone}`, text: label });
 }
 
 async function loadOverview() {
@@ -191,16 +221,23 @@ let deviceCache = [];
 async function loadDevices() {
   const container = $('device-list');
   try {
-    const data = await apiCall('/devices');
-    deviceCache = data.devices;
+    await refreshDeviceCache();
     renderDevices();
     populateDeviceFilter();
+    populateDeviceSelect('control-device');
     populateDeviceSelect('terminal-device');
+    populateDeviceSelect('sms-device');
     populateDeviceSelect('conn-device');
     populateDeviceSelect('sim-device');
   } catch (error) {
     container.replaceChildren(el('p', { class: 'empty', text: `Could not load devices: ${error.message}` }));
   }
+}
+
+async function refreshDeviceCache() {
+  const data = await apiCall('/devices');
+  deviceCache = data.devices;
+  return deviceCache;
 }
 
 function populateDeviceFilter() {
@@ -220,7 +257,6 @@ function renderDevices() {
     return;
   }
   for (const device of deviceCache) container.append(renderDevice(device));
-  // security section mirror
   const sec = $('security-devices');
   if (sec) {
     sec.replaceChildren();
@@ -250,16 +286,18 @@ function renderDevice(device, compact = false) {
     el('span', {}, 'Network ', el('b', { text: device.networkAvailable === null ? '—' : (device.networkAvailable ? 'available' : 'offline') })),
     el('span', {}, 'Network type ', el('b', { text: device.networkType || '—' })),
     el('span', {}, 'Ping ', el('b', { text: device.pingMs === null ? '—' : `${device.pingMs} ms` })),
+    el('span', {}, 'Termux ', el('b', { text: device.termuxBridgeReady ? 'ready' : device.termuxInstalled ? 'installed' : 'not found' })),
+    el('span', {}, 'SMS sync ', el('b', { text: device.smsEnabled ? 'on' : 'off' })),
     el('span', {}, 'Last successful connection ', el('b', { text: fmt(device.lastSeenAt) })),
-    el('span', {}, 'Last sync ', el('b', { text: fmt(device.lastSeenAt) })),
     el('span', {}, 'Reconnection attempts ', el('b', { text: String(device.reconnectionAttempts ?? 0) })),
     el('span', {}, 'Paired ', el('b', { text: fmt(device.pairedAt) })),
   ));
+  if (compact) return card;
 
   const actions = el('div', { class: 'device-actions' });
   if (device.status === 'active') {
     const renameInput = el('input', { class: 'rename-input', maxlength: '64', value: device.name, 'aria-label': 'New device name' });
-    const renameButton = el('button', { class: 'btn', type: 'button', text: 'Rename' });
+    const renameButton = el('button', { class: 'btn compact', type: 'button', text: 'Rename' });
     renameButton.addEventListener('click', async () => {
       const name = renameInput.value.trim();
       if (!name) return toast('Enter a name first.', true);
@@ -277,7 +315,6 @@ function renderDevice(device, compact = false) {
       revokeButton.disabled = true;
       try {
         await apiCall(`/devices/${device.id}`, { method: 'DELETE' });
-        state.deviceTokens.delete(device.id);
         toast('Device revoked.');
         await loadDevices();
       } catch (error) { toast(error.message, true); revokeButton.disabled = false; }
@@ -288,159 +325,317 @@ function renderDevice(device, compact = false) {
   return card;
 }
 
-function wireLogin() {
-  $('login-form').addEventListener('submit', async (event) => {
-    event.preventDefault();
-    const button = $('login-button');
-    const errorBox = $('login-error');
-    errorBox.hidden = true;
-    button.disabled = true;
-    button.textContent = 'Signing in…';
-    try {
-      const tokens = await apiCall('/auth/login', {
-        method: 'POST',
-        body: { email: $('email').value.trim(), password: $('password').value },
-        retry: false,
-      });
-      state.accessToken = tokens.accessToken;
-      state.refreshToken = tokens.refreshToken;
-      state.tokenExpiresAt = new Date(tokens.refreshExpiresAt);
-      const me = await apiCall('/auth/me');
-      state.email = me.email;
-      saveSession();
-      $('password').value = '';
-      showApp();
-      toast(`Signed in as ${me.email}`);
-    } catch (error) {
-      errorBox.textContent = error.status === 401 ? 'Email or password is incorrect.' : error.message;
-      errorBox.hidden = false;
-    } finally {
-      button.disabled = false;
-      button.textContent = 'Sign in';
-    }
-  });
+function selectedDevice(selectId) {
+  const id = $(selectId)?.value;
+  if (!id) return null;
+  return deviceCache.find((device) => device.id === id) ?? null;
 }
 
-function wireApp() {
-  $('logout-button').addEventListener('click', async () => {
-    const token = state.refreshToken;
-    try { if (token) await apiCall('/auth/logout', { method: 'POST', body: { refreshToken: token }, retry: false }); } catch { /* ignore */ }
-    clearSession();
-    showLogin();
-    toast('Signed out.');
-  });
+// ---- Control -----------------------------------------------------------------
 
-  for (const tab of document.querySelectorAll('.tab')) {
-    tab.addEventListener('click', () => switchView(tab.dataset.view));
+async function loadControl(quiet = false) {
+  populateDeviceSelect('control-device');
+  const device = selectedDevice('control-device');
+  if (!device) {
+    $('control-summary').textContent = 'Select a device.';
+    return;
   }
-  window.addEventListener('hashchange', () => {
-    if ($('app-view').hidden) return;
-    const allowed = ['overview','devices','live','logs','terminal','connection','sim','security'];
-    const route = location.hash.replace('#', '');
-    switchView(allowed.includes(route) ? route : 'overview');
-  });
-
-  $('password-form').addEventListener('submit', async (event) => {
-    event.preventDefault();
-    const button = event.currentTarget.querySelector('button[type="submit"]');
-    button.disabled = true;
-    try {
-      await apiCall('/auth/password', {
-        method: 'POST',
-        body: { currentPassword: $('current-password').value, newPassword: $('new-password').value },
-        retry: false,
-      });
-      $('password-form').reset();
-      clearSession();
-      showLogin('Password changed. Sign in again with the new password.');
-    } catch (error) {
-      toast(error.message, true);
-    } finally {
-      button.disabled = false;
-    }
-  });
-
-  $('refresh-overview').addEventListener('click', loadOverview);
-  $('refresh-devices').addEventListener('click', loadDevices);
-  $('refresh-logs').addEventListener('click', loadLogs);
-  $('log-type').addEventListener('change', loadLogs);
-
-  $('refresh-terminal').addEventListener('click', loadTerminal);
-  $('terminal-device').addEventListener('change', loadTerminal);
-  $('terminal-run').addEventListener('click', async () => {
-    const deviceId = $('terminal-device').value;
-    const type = $('terminal-command').value;
-    if (!deviceId) return toast('Select a device first.', true);
-    await queueCommand(deviceId, type);
-  });
-
-  $('refresh-connection').addEventListener('click', loadConnection);
-  $('conn-device').addEventListener('change', loadConnection);
-  const bindConn = (id, type) => {
-    const btn = $(id);
-    if (!btn) return;
-    btn.addEventListener('click', async () => {
-      const deviceId = $('conn-device').value;
-      if (!deviceId) return toast('Select a device first.', true);
-      await queueCommand(deviceId, type);
-    });
-  };
-  bindConn('conn-start', 'request_service_start');
-  bindConn('conn-stop', 'request_service_stop');
-  bindConn('conn-recover', 'request_connection_recovery');
-  bindConn('conn-refresh', 'refresh_status');
-
-  $('refresh-sim').addEventListener('click', loadSim);
-  $('sim-device').addEventListener('change', loadSim);
-  $('log-device').addEventListener('change', () => { state.logDeviceFilter = $('log-device').value; loadLogs(); });
-
-  $('create-pairing').addEventListener('click', async (event) => {
-    const button = event.currentTarget;
-    button.disabled = true;
-    try {
-      const pairing = await apiCall('/devices/pairings', { method: 'POST' });
-      state.pairingCode = pairing.code;
-      $('pairing-code').textContent = pairing.code;
-      $('pair-code').value = pairing.code;
-      $('pair-form').hidden = false;
-      toast(`Pairing code created. It expires in ${Math.round(pairing.expiresInSeconds / 60)} minutes.`);
-    } catch (error) {
-      toast(error.message, true);
-    } finally {
-      button.disabled = false;
-    }
-  });
-
-  $('pair-form').addEventListener('submit', async (event) => {
-    event.preventDefault();
-    const form = event.currentTarget;
-    const button = form.querySelector('button[type="submit"]');
-    button.disabled = true;
-    try {
-      const result = await apiCall('/devices/pair', {
-        method: 'POST',
-        body: {
-          pairingCode: $('pair-code').value.trim(),
-          deviceUid: $('pair-uid').value.trim(),
-          name: $('pair-name').value.trim(),
-          platform: $('pair-platform').value,
-        },
-      });
-      state.deviceTokens.set(result.device.id, result.deviceToken);
-      const note = $('pair-result');
-      note.textContent = `Paired "${result.device.name}". The device token is only shown once: ${result.deviceToken}`;
-      note.hidden = false;
-      $('pair-form').hidden = true;
-      $('pairing-code').textContent = '';
-      await loadDevices();
-      toast('Device paired.');
-    } catch (error) {
-      toast(error.message, true);
-    } finally {
-      button.disabled = false;
-    }
-  });
+  if (!quiet) {
+    try { await refreshDeviceCache(); } catch { /* keep the cached data */ }
+  }
+  const fresh = deviceCache.find((item) => item.id === device.id) ?? device;
+  $('control-summary').textContent = `${fresh.name} — ${fresh.online ? 'online' : 'offline'} · last heartbeat ${fmt(fresh.lastSeenAt)} · service ${yesNo(fresh.serviceRunning)}`;
+  $('control-battery').replaceChildren(
+    activityRow('Battery level', fresh.batteryLevel === null ? '—' : `${fresh.batteryLevel}%`),
+    activityRow('Charging', yesNo(fresh.charging)),
+    activityRow('Android version', fresh.osVersion || '—'),
+    activityRow('Manufacturer / model', `${fresh.manufacturer || '—'} / ${fresh.model || '—'}`),
+    activityRow('Background service', fresh.serviceRunning === null ? '—' : fresh.serviceRunning ? 'running' : 'stopped'),
+  );
+  $('control-network').replaceChildren(
+    activityRow('Internet', yesNo(fresh.internetAvailable)),
+    activityRow('Network type', fresh.networkType || '—'),
+    activityRow('Wi-Fi enabled', yesNo(fresh.wifiEnabled)),
+    activityRow('Mobile data enabled', yesNo(fresh.mobileDataEnabled)),
+    activityRow('Hotspot enabled', fresh.hotspotEnabled === null ? 'not readable by apps on this Android version' : yesNo(fresh.hotspotEnabled)),
+    activityRow('Bluetooth enabled', yesNo(fresh.bluetoothEnabled)),
+    activityRow('Wi-Fi signal', fresh.wifiSignalDbm === null || fresh.wifiSignalDbm === undefined ? '—' : `${fresh.wifiSignalDbm} dBm`),
+    activityRow('Cellular signal', fresh.cellularSignalDbm === null || fresh.cellularSignalDbm === undefined ? '—' : `${fresh.cellularSignalDbm} dBm`),
+  );
+  $('control-flashlight').replaceChildren(
+    activityRow('Flashlight state', fresh.flashlightOn === null || fresh.flashlightOn === undefined ? 'unknown' : fresh.flashlightOn ? 'ON' : 'OFF'),
+    activityRow('Camera flash', fresh.permissions?.CAMERA ? 'permission granted' : 'camera permission missing'),
+  );
+  $('control-termux').replaceChildren(
+    activityRow('Termux installed', yesNo(fresh.termuxInstalled)),
+    activityRow('Termux version', fresh.termuxVersion || '—'),
+    activityRow('Termux:API installed', yesNo(fresh.termuxApiInstalled)),
+    activityRow('Integration service', fresh.termuxBridgeReady ? 'ready' : 'not ready'),
+    activityRow('Last Termux error', fresh.termuxStatus?.lastError || '—'),
+  );
+  const permissions = fresh.permissions || {};
+  const permissionKeys = Object.keys(permissions).filter((key) => key !== 'missing');
+  const permissionRows = permissionKeys.map((key) => activityRow(key, permissions[key] ? 'granted' : 'missing', permissions[key] ? 'ok' : 'warn'));
+  $('control-permissions').replaceChildren(
+    ...(permissionRows.length ? permissionRows : [el('li', { class: 'muted', text: 'The phone has not reported permissions yet.' })]),
+    activityRow('SMS sync switch', fresh.smsEnabled ? 'on' : 'off'),
+  );
+  const apps = Array.isArray(fresh.installedApps) ? fresh.installedApps : [];
+  $('apps-status').textContent = apps.length
+    ? `${apps.length} app(s) reported at ${fmt(fresh.appsReportedAt)}`
+    : 'No app list yet. Press "List installed apps" to ask the phone.';
+  const appsList = $('apps-list');
+  appsList.replaceChildren();
+  for (const app of apps.slice(0, 300)) {
+    appsList.append(el('span', { class: 'app-chip', text: app.label ? `${app.label} (${app.packageName})` : app.packageName }));
+  }
+  await renderCommands(fresh.id);
 }
+
+async function renderCommands(deviceId) {
+  try {
+    const data = await apiCall(`/devices/${deviceId}/commands?limit=20`);
+    const list = $('control-commands');
+    list.replaceChildren();
+    if (data.commands.length === 0) {
+      list.append(el('li', { class: 'muted', text: 'No commands yet.' }));
+      return;
+    }
+    for (const command of data.commands.slice(0, 12)) {
+      const detail = command.errorMessage
+        ? command.errorMessage
+        : command.result
+          ? JSON.stringify(command.result).slice(0, 600)
+          : 'waiting for the phone';
+      const row = el('li', {}, el('b', { text: `${fmt(command.createdAt)} ${command.type} ` }), statusPill(command.status), el('span', { class: 'command-detail', text: ` ${detail}` }));
+      list.append(row);
+    }
+  } catch (error) {
+    $('control-commands').replaceChildren(el('li', { class: 'muted', text: `Could not load commands: ${error.message}` }));
+  }
+}
+
+async function queueCommand(deviceId, type, payload) {
+  try {
+    const command = await apiCall(`/devices/${deviceId}/commands`, { method: 'POST', body: payload ? { type, payload } : { type } });
+    toast(`Command queued: ${type} (${command.status})`);
+    return command;
+  } catch (error) {
+    toast(error.message, true);
+    return null;
+  }
+}
+
+// ---- Terminal ----------------------------------------------------------------
+
+let terminalDeviceId = '';
+
+async function loadTerminal(quiet = false) {
+  populateDeviceSelect('terminal-device');
+  const device = selectedDevice('terminal-device');
+  if (!device) {
+    $('terminal-status').replaceChildren(el('li', { class: 'muted', text: 'Select a device to see its Termux status.' }));
+    $('terminal-commands').replaceChildren();
+    $('terminal-events').replaceChildren();
+    return;
+  }
+  if (!quiet || terminalDeviceId !== device.id) {
+    try { await refreshDeviceCache(); } catch { /* keep the cached data */ }
+  }
+  terminalDeviceId = device.id;
+  const fresh = deviceCache.find((item) => item.id === device.id) ?? device;
+  $('terminal-status').replaceChildren(
+    activityRow('Device', `${fresh.name} (${fresh.online ? 'online' : 'offline'})`),
+    activityRow('Termux installed', yesNo(fresh.termuxInstalled)),
+    activityRow('Termux version', fresh.termuxVersion || '—'),
+    activityRow('Integration service', fresh.termuxBridgeReady ? 'ready' : 'not ready', fresh.termuxBridgeReady ? 'ok' : 'warn'),
+    activityRow('Last Termux error', fresh.termuxStatus?.lastError || '—'),
+  );
+  try {
+    const [runs, commands, events] = await Promise.all([
+      apiCall(`/devices/${device.id}/terminal?limit=30`),
+      apiCall(`/devices/${device.id}/commands?limit=30`),
+      apiCall(`/devices/${device.id}/events?limit=30`),
+    ]);
+    const list = $('terminal-commands');
+    list.replaceChildren();
+    if (runs.runs.length === 0) {
+      list.append(el('li', { class: 'muted', text: 'No terminal commands yet.' }));
+    } else {
+      for (const run of runs.runs) {
+        const row = el('li', { class: 'terminal-history' },
+          el('b', { text: run.command }),
+          el('span', { class: 'muted small', text: ` ${fmt(run.createdAt)} ` }),
+          statusPill(run.status),
+          run.exitCode === null || run.exitCode === undefined ? '' : el('span', { class: 'muted small', text: ` exit ${run.exitCode}` }),
+        );
+        row.addEventListener('click', () => {
+          terminalSelectedRunId = run.id;
+          showRun(run, true);
+        });
+        list.append(row);
+      }
+      if (terminalSelectedRunId) {
+        const selected = runs.runs.find((run) => run.id === terminalSelectedRunId);
+        if (selected) showRun(selected, true);
+        else showRun(findNewestRun(runs.runs), false);
+      } else {
+        showRun(findNewestRun(runs.runs), false);
+      }
+    }
+    const outputs = runs.runs.map((run) => run.status);
+    if (outputs.some((status) => status === 'pending' || status === 'dispatched' || status === 'running')) {
+      setTimeout(() => { if (state.activeView === 'terminal' && !$('app-view').hidden) loadTerminal(true); }, 2000);
+    }
+    const evList = $('terminal-events');
+    evList.replaceChildren();
+    if (events.events.length === 0) evList.append(el('li', { class: 'muted', text: 'No events.' }));
+    else for (const event of events.events.slice(0, 15)) evList.append(eventRow(event));
+    if (commands.commands.length === 0 && runs.runs.length === 0) {
+      $('terminal-output').textContent = 'No command run yet.';
+    }
+  } catch (error) { toast(error.message, true); }
+}
+
+function findNewestRun(runs) {
+  return runs.find((run) => run.status === 'running' || run.status === 'dispatched' || run.status === 'pending') ?? runs[0];
+}
+
+let terminalSelectedRunId = null;
+
+function showRun(run, pinned = false) {
+  if (!run) return;
+  if (!pinned && terminalSelectedRunId) return;
+  terminalSelectedRunId = pinned ? run.id : null;
+  const parts = [];
+  parts.push(`$ ${run.command}`);
+  parts.push(`status: ${run.status}${run.exitCode === null || run.exitCode === undefined ? '' : ` · exit code ${run.exitCode}`}`);
+  if (run.stdout) parts.push(`\n--- stdout ---\n${run.stdout}`);
+  if (run.stderr) parts.push(`\n--- stderr ---\n${run.stderr}`);
+  if (run.errorMessage) parts.push(`\n--- error ---\n${run.errorMessage}`);
+  if (!run.stdout && !run.stderr && !run.errorMessage) parts.push('\nWaiting for the phone and Termux to return output…');
+  $('terminal-output').textContent = parts.join('\n');
+}
+
+async function runTerminal() {
+  const device = selectedDevice('terminal-device');
+  const command = $('terminal-input').value.trim();
+  if (!device) return toast('Select a device first.', true);
+  if (!command) return toast('Type a command first.', true);
+  const button = $('terminal-run');
+  button.disabled = true;
+  try {
+    const run = await apiCall(`/devices/${device.id}/terminal`, { method: 'POST', body: { command } });
+    terminalSelectedRunId = null;
+    $('terminal-output').textContent = `$ ${command}\nstatus: ${run.status}\nWaiting for the phone and Termux to return output…`;
+    $('terminal-input').value = '';
+    toast('Command queued. It runs when the phone collects the queue.');
+    setTimeout(() => { if (state.activeView === 'terminal') loadTerminal(true); }, 1500);
+  } catch (error) {
+    toast(error.message, true);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+// ---- SMS ---------------------------------------------------------------------
+
+async function loadSms(quiet = false) {
+  populateDeviceSelect('sms-device');
+  const device = selectedDevice('sms-device');
+  if (!device) {
+    $('sms-state').textContent = 'Select a device.';
+    $('sms-list').replaceChildren(el('li', { class: 'muted', text: 'No messages.' }));
+    return;
+  }
+  if (!quiet) {
+    try { await refreshDeviceCache(); } catch { /* keep the cached data */ }
+  }
+  const fresh = deviceCache.find((item) => item.id === device.id) ?? device;
+  $('sms-state').textContent = `Sync switch: ${fresh.smsEnabled ? 'ON' : 'OFF'} · SMS permission on phone: ${fresh.smsPermission ? 'granted' : 'not granted'} · last sync: ${fmt(fresh.smsLastSyncedAt)}`;
+  try {
+    const data = await apiCall(`/devices/${device.id}/sms?limit=100`);
+    const list = $('sms-list');
+    list.replaceChildren();
+    if (data.messages.length === 0) {
+      list.append(el('li', { class: 'muted', text: fresh.smsEnabled ? 'No synced messages yet. Press "Sync now" or wait for the phone to sync.' : 'SMS sync is off.' }));
+      return;
+    }
+    for (const message of data.messages) {
+      list.append(el('li', { class: 'sms-item' },
+        el('div', { class: 'sms-head' },
+          el('b', { text: message.sender || 'unknown sender' }),
+          el('span', { class: 'muted small', text: fmt(message.receivedAt) }),
+        ),
+        el('p', { class: 'sms-body', text: message.body }),
+      ));
+    }
+  } catch (error) {
+    $('sms-list').replaceChildren(el('li', { class: 'muted', text: `Could not load SMS: ${error.message}` }));
+  }
+}
+
+async function setSmsSync(enabled) {
+  const device = selectedDevice('sms-device');
+  if (!device) return toast('Select a device first.', true);
+  try {
+    await apiCall(`/devices/${device.id}/sms`, { method: 'PATCH', body: { enabled } });
+    toast(enabled ? 'SMS sync turned on. The phone must have SMS permission.' : 'SMS sync turned off.');
+    await loadSms();
+  } catch (error) { toast(error.message, true); }
+}
+
+// ---- Connection / SIM --------------------------------------------------------
+
+async function loadConnection(quiet = false) {
+  populateDeviceSelect('conn-device');
+  const device = selectedDevice('conn-device');
+  if (!device) {
+    $('conn-status').textContent = 'Select a device.';
+    $('conn-pending').replaceChildren();
+    $('conn-results').replaceChildren();
+    return;
+  }
+  if (!quiet) {
+    try { await refreshDeviceCache(); } catch { /* keep the cached data */ }
+  }
+  const fresh = deviceCache.find((item) => item.id === device.id) ?? device;
+  $('conn-status').textContent = `${fresh.name} — ${fresh.online ? 'online' : 'offline'} · last heartbeat ${fmt(fresh.lastSeenAt)} · reconnection attempts ${fresh.reconnectionAttempts ?? 0}`;
+  try {
+    const data = await apiCall(`/devices/${device.id}/commands?limit=50`);
+    const pending = data.commands.filter((command) => ['pending', 'dispatched', 'running'].includes(command.status));
+    const done = data.commands.filter((command) => ['completed', 'failed', 'cancelled'].includes(command.status));
+    const pList = $('conn-pending');
+    pList.replaceChildren();
+    if (pending.length === 0) pList.append(el('li', { class: 'muted', text: 'No pending commands.' }));
+    else for (const command of pending) pList.append(el('li', {}, el('b', { text: `${fmt(command.createdAt)} ` }), statusPill(command.status), el('span', { text: ` ${command.type}` })));
+    const rList = $('conn-results');
+    rList.replaceChildren();
+    if (done.length === 0) rList.append(el('li', { class: 'muted', text: 'No results yet.' }));
+    else for (const command of done.slice(0, 20)) {
+      rList.append(el('li', {}, el('b', { text: `${fmt(command.completedAt || command.createdAt)} ` }), statusPill(command.status), el('span', { text: ` ${command.type}${command.errorMessage ? ' — ' + command.errorMessage : ''}` })));
+    }
+  } catch (error) { toast(error.message, true); }
+}
+
+async function loadSim() {
+  populateDeviceSelect('sim-device');
+  const device = selectedDevice('sim-device');
+  const container = $('sim-info');
+  if (!device) { container.replaceChildren(); return; }
+  container.replaceChildren();
+  const info = device.simInfo || {};
+  const slots = Array.isArray(info.slots) ? info.slots : [];
+  if (slots.length === 0) {
+    container.append(el('li', { class: 'muted', text: 'No SIM information reported yet. Use Control → Ask phone for state.' }));
+  } else {
+    for (const slot of slots) {
+      container.append(el('li', {}, el('b', { text: `Slot ${slot.slot ?? '?'}: ` }), el('span', { text: `${slot.available ? 'available' : 'not available'} · carrier ${slot.carrier || '—'} · ${slot.registered ? 'registered' : 'not registered'} · signal ${slot.signal ?? '—'}` })));
+    }
+  }
+}
+
+// ---- Logs, live, security ----------------------------------------------------
 
 async function loadLogs() {
   const type = $('log-type').value;
@@ -505,7 +700,7 @@ function startLive() {
           try {
             const event = JSON.parse(data);
             prependLive(event);
-            loadOverview();
+            if (state.activeView === 'overview') loadOverview();
           } catch { /* ignore */ }
         }
       }
@@ -525,8 +720,7 @@ function stopLive() {
 async function loadSecurity() {
   try {
     const me = await apiCall('/auth/me');
-    const details = $('account-details');
-    details.replaceChildren(
+    $('account-details').replaceChildren(
       activityRow('Email', me.email),
       activityRow('Two-factor', me.totpEnabled ? 'enabled' : 'not enabled', me.totpEnabled ? 'ok' : 'warn'),
       activityRow('Member since', fmt(me.createdAt)),
@@ -547,91 +741,219 @@ function populateDeviceSelect(selectId) {
   select.value = current;
 }
 
-async function loadTerminal() {
-  populateDeviceSelect('terminal-device');
-  const deviceId = $('terminal-device').value;
-  if (!deviceId) {
-    $('terminal-status').textContent = 'Select a device to view status and events.';
-    $('terminal-commands').replaceChildren();
-    $('terminal-events').replaceChildren();
-    return;
-  }
-  const device = deviceCache.find((d) => d.id === deviceId);
-  if (device) {
-    $('terminal-status').textContent = `${device.name} — ${device.online ? 'online' : 'offline'} · battery ${device.batteryLevel ?? '—'}% · ${device.networkAvailable === null ? '—' : (device.networkAvailable ? 'network available' : 'no network')} · ping ${device.pingMs ?? '—'} ms`;
-  }
-  try {
-    const [commands, events] = await Promise.all([
-      apiCall(`/devices/${deviceId}/commands?limit=50`),
-      apiCall(`/devices/${deviceId}/events?limit=50`),
-    ]);
-    const cmdList = $('terminal-commands');
-    cmdList.replaceChildren();
-    if (commands.commands.length === 0) cmdList.append(el('li', { class: 'muted', text: 'No commands yet.' }));
-    else for (const c of commands.commands) cmdList.append(el('li', {}, el('b', { text: fmt(c.createdAt) + ' ' }), el('span', { text: `[${c.type}] ${c.status}${c.errorMessage ? ' — ' + c.errorMessage : ''}${c.result ? ' ' + JSON.stringify(c.result) : ''}` })));
-    const evList = $('terminal-events');
-    evList.replaceChildren();
-    if (events.events.length === 0) evList.append(el('li', { class: 'muted', text: 'No events.' }));
-    else for (const e of events.events) evList.append(eventRow(e));
-  } catch (error) { toast(error.message, true); }
-}
+// ---- Wiring ------------------------------------------------------------------
 
-async function loadConnection() {
-  populateDeviceSelect('conn-device');
-  const deviceId = $('conn-device').value;
-  if (!deviceId) {
-    $('conn-status').textContent = 'Select a device.';
-    $('conn-pending').replaceChildren();
-    $('conn-results').replaceChildren();
-    return;
-  }
-  const device = deviceCache.find((d) => d.id === deviceId);
-  if (device) {
-    $('conn-status').textContent = `${device.name} — ${device.online ? 'online' : 'offline'} · last heartbeat ${fmt(device.lastSeenAt)}`;
-  }
-  try {
-    const data = await apiCall(`/devices/${deviceId}/commands?limit=50`);
-    const pending = data.commands.filter((c) => c.status === 'pending' || c.status === 'dispatched');
-    const done = data.commands.filter((c) => c.status === 'completed' || c.status === 'failed' || c.status === 'cancelled');
-    const pList = $('conn-pending');
-    pList.replaceChildren();
-    if (pending.length === 0) pList.append(el('li', { class: 'muted', text: 'No pending commands.' }));
-    else for (const c of pending) pList.append(el('li', {}, el('b', { text: fmt(c.createdAt) + ' ' }), el('span', { text: `[${c.type}] ${c.status}` })));
-    const rList = $('conn-results');
-    rList.replaceChildren();
-    if (done.length === 0) rList.append(el('li', { class: 'muted', text: 'No results yet.' }));
-    else for (const c of done.slice(0, 20)) rList.append(el('li', {}, el('b', { text: fmt(c.completedAt || c.createdAt) + ' ' }), el('span', { text: `[${c.type}] ${c.status}${c.errorMessage ? ' — ' + c.errorMessage : ''}` })));
-  } catch (error) { toast(error.message, true); }
-}
-
-async function queueCommand(deviceId, type) {
-  try {
-    await apiCall(`/devices/${deviceId}/commands`, { method: 'POST', body: { type } });
-    toast('Command queued.');
-    await loadDevices();
-    await loadTerminal();
-    await loadConnection();
-  } catch (error) { toast(error.message, true); }
-}
-
-async function loadSim() {
-  populateDeviceSelect('sim-device');
-  const deviceId = $('sim-device').value;
-  const container = $('sim-info');
-  if (!deviceId) { container.replaceChildren(); return; }
-  const device = deviceCache.find((d) => d.id === deviceId);
-  container.replaceChildren();
-  if (!device) return;
-  const info = device.simInfo || {};
-  const slots = Array.isArray(info.slots) ? info.slots : [];
-  if (slots.length === 0) {
-    container.append(el('li', { class: 'muted', text: 'No SIM information reported yet. Request "Get SIM info" from the device.' }));
-  } else {
-    for (const slot of slots) {
-      container.append(el('li', {}, el('b', { text: `Slot ${slot.slot ?? '?'}: ` }), el('span', { text: `${slot.available ? 'available' : 'not available'} · carrier ${slot.carrier || '—'} · ${slot.registered ? 'registered' : 'not registered'} · signal ${slot.signal ?? '—'}` })));
+function wireLogin() {
+  $('login-form').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const button = $('login-button');
+    const errorBox = $('login-error');
+    errorBox.hidden = true;
+    button.disabled = true;
+    button.textContent = 'Signing in…';
+    try {
+      const tokens = await apiCall('/auth/login', {
+        method: 'POST',
+        body: { email: $('email').value.trim(), password: $('password').value },
+        retry: false,
+      });
+      state.accessToken = tokens.accessToken;
+      state.refreshToken = tokens.refreshToken;
+      state.tokenExpiresAt = new Date(tokens.refreshExpiresAt);
+      const me = await apiCall('/auth/me');
+      state.email = me.email;
+      saveSession();
+      $('password').value = '';
+      showApp();
+      toast(`Signed in as ${me.email}`);
+    } catch (error) {
+      errorBox.textContent = error.status === 401 ? 'Email or password is incorrect.' : error.message;
+      errorBox.hidden = false;
+    } finally {
+      button.disabled = false;
+      button.textContent = 'Sign in';
     }
+  });
+}
+
+function wireApp() {
+  $('logout-button').addEventListener('click', async () => {
+    const token = state.refreshToken;
+    try { if (token) await apiCall('/auth/logout', { method: 'POST', body: { refreshToken: token }, retry: false }); } catch { /* ignore */ }
+    clearSession();
+    showLogin();
+    toast('Signed out.');
+  });
+
+  for (const tab of document.querySelectorAll('.tab')) {
+    tab.addEventListener('click', () => switchView(tab.dataset.view));
   }
-  // allow requesting sim info
+  window.addEventListener('hashchange', () => {
+    if ($('app-view').hidden) return;
+    const route = location.hash.replace('#', '');
+    switchView(VIEWS.includes(route) ? route : 'overview');
+  });
+
+  $('password-form').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const button = event.currentTarget.querySelector('button[type="submit"]');
+    button.disabled = true;
+    try {
+      await apiCall('/auth/password', {
+        method: 'POST',
+        body: { currentPassword: $('current-password').value, newPassword: $('new-password').value },
+        retry: false,
+      });
+      $('password-form').reset();
+      clearSession();
+      showLogin('Password changed. Sign in again with the new password.');
+    } catch (error) {
+      toast(error.message, true);
+    } finally {
+      button.disabled = false;
+    }
+  });
+
+  $('refresh-overview').addEventListener('click', loadOverview);
+  $('refresh-devices').addEventListener('click', loadDevices);
+  $('refresh-logs').addEventListener('click', loadLogs);
+  $('log-type').addEventListener('change', loadLogs);
+  $('log-device').addEventListener('change', loadLogs);
+
+  // Control
+  $('control-device').addEventListener('change', () => loadControl());
+  $('control-refresh').addEventListener('click', () => loadControl());
+  $('control-request-state').addEventListener('click', async () => {
+    const device = selectedDevice('control-device');
+    if (!device) return toast('Select a device first.', true);
+    await queueCommand(device.id, 'get_device_state');
+    await renderCommands(device.id);
+  });
+  for (const [id, on] of [['flashlight-on', true], ['flashlight-off', false]]) {
+    $(id).addEventListener('click', async () => {
+      const device = selectedDevice('control-device');
+      if (!device) return toast('Select a device first.', true);
+      await queueCommand(device.id, 'set_flashlight', { on });
+      await renderCommands(device.id);
+    });
+  }
+  for (const button of document.querySelectorAll('[data-panel]')) {
+    button.addEventListener('click', async () => {
+      const device = selectedDevice('control-device');
+      if (!device) return toast('Select a device first.', true);
+      await queueCommand(device.id, 'open_network_settings', { panel: button.dataset.panel });
+      await renderCommands(device.id);
+    });
+  }
+  $('termux-check').addEventListener('click', async () => {
+    const device = selectedDevice('control-device');
+    if (!device) return toast('Select a device first.', true);
+    await queueCommand(device.id, 'check_termux');
+    await renderCommands(device.id);
+  });
+  $('termux-setup').addEventListener('click', async () => {
+    const device = selectedDevice('control-device');
+    if (!device) return toast('Select a device first.', true);
+    await queueCommand(device.id, 'request_termux_setup');
+    await renderCommands(device.id);
+  });
+  $('request-sms-permission').addEventListener('click', async () => {
+    const device = selectedDevice('control-device');
+    if (!device) return toast('Select a device first.', true);
+    await queueCommand(device.id, 'request_sms_permission');
+    await renderCommands(device.id);
+  });
+  $('list-apps').addEventListener('click', async () => {
+    const device = selectedDevice('control-device');
+    if (!device) return toast('Select a device first.', true);
+    await queueCommand(device.id, 'list_apps');
+    await renderCommands(device.id);
+  });
+
+  // Terminal
+  $('refresh-terminal').addEventListener('click', () => loadTerminal());
+  $('terminal-device').addEventListener('change', () => loadTerminal());
+  $('terminal-run').addEventListener('click', runTerminal);
+  $('terminal-input').addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') { event.preventDefault(); runTerminal(); }
+  });
+  $('terminal-device').addEventListener('change', () => { terminalSelectedRunId = null; });
+
+  // SMS
+  $('refresh-sms').addEventListener('click', () => loadSms());
+  $('sms-device').addEventListener('change', () => loadSms());
+  $('sms-enable').addEventListener('click', () => setSmsSync(true));
+  $('sms-disable').addEventListener('click', () => setSmsSync(false));
+  $('sms-sync-now').addEventListener('click', async () => {
+    const device = selectedDevice('sms-device');
+    if (!device) return toast('Select a device first.', true);
+    await queueCommand(device.id, 'sync_sms');
+    toast('Sync requested. The phone runs it on the next connection.');
+  });
+
+  // Connection
+  $('refresh-connection').addEventListener('click', () => loadConnection());
+  $('conn-device').addEventListener('change', () => loadConnection());
+  const bindConn = (id, type) => {
+    $(id).addEventListener('click', async () => {
+      const device = selectedDevice('conn-device');
+      if (!device) return toast('Select a device first.', true);
+      await queueCommand(device.id, type);
+      await loadConnection();
+    });
+  };
+  bindConn('conn-start', 'request_service_start');
+  bindConn('conn-recover', 'request_connection_recovery');
+  bindConn('conn-refresh', 'refresh_status');
+
+  $('refresh-sim').addEventListener('click', loadSim);
+  $('sim-device').addEventListener('change', loadSim);
+
+  $('create-pairing').addEventListener('click', async (event) => {
+    const button = event.currentTarget;
+    button.disabled = true;
+    try {
+      const pairing = await apiCall('/devices/pairings', { method: 'POST' });
+      state.pairingCode = pairing.code;
+      $('pairing-code').textContent = pairing.code;
+      $('pair-code').value = pairing.code;
+      $('pair-form').hidden = false;
+      toast(`Pairing code created. It expires in ${Math.round(pairing.expiresInSeconds / 60)} minutes.`);
+    } catch (error) {
+      toast(error.message, true);
+    } finally {
+      button.disabled = false;
+    }
+  });
+
+  $('pair-form').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const button = form.querySelector('button[type="submit"]');
+    button.disabled = true;
+    try {
+      const result = await apiCall('/devices/pair', {
+        method: 'POST',
+        body: {
+          pairingCode: $('pair-code').value.trim(),
+          deviceUid: $('pair-uid').value.trim(),
+          name: $('pair-name').value.trim(),
+          platform: $('pair-platform').value,
+        },
+      });
+      const note = $('pair-result');
+      note.textContent = `Paired "${result.device.name}". The device token is only shown once: ${result.deviceToken}`;
+      note.hidden = false;
+      $('pair-form').hidden = true;
+      $('pairing-code').textContent = '';
+      await loadDevices();
+      toast('Device paired.');
+    } catch (error) {
+      toast(error.message, true);
+    } finally {
+      button.disabled = false;
+    }
+  });
 }
 
 async function boot() {
