@@ -1,6 +1,8 @@
 import cors from '@fastify/cors';
 import helmet from '@fastify/helmet';
 import rateLimit from '@fastify/rate-limit';
+import fastifyStatic from '@fastify/static';
+import path from 'node:path';
 import Fastify from 'fastify';
 import type { FastifyInstance } from 'fastify';
 import type { Env } from './config/env.js';
@@ -62,7 +64,7 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
   await app.register(cors, {
     origin: env.ALLOWED_ORIGINS.length > 0 ? env.ALLOWED_ORIGINS : false,
     methods: ['GET', 'POST', 'PATCH', 'DELETE'],
-    allowedHeaders: ['content-type', 'authorization'],
+    allowedHeaders: ['content-type', 'authorization', 'x-device-token', 'x-bootstrap-token', 'x-request-id'],
   });
   await app.register(rateLimit, {
     global: true,
@@ -101,6 +103,13 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
   registerBootstrapRoutes(app, { env, bootstrap });
   registerAuthRoutes(app, { env, auth, sessions, totp, authenticate });
   registerDeviceRoutes(app, { env, devices, authenticate });
+
+  app.get('/', async (_request, reply) => reply.redirect('/dashboard/', 302));
+  await app.register(fastifyStatic, {
+    root: path.join(process.cwd(), 'dashboard'),
+    prefix: '/dashboard/',
+    index: ['index.html'],
+  });
 
   app.addHook('onClose', async () => {
     await pool.end();

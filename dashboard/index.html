@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#0b1220" />
+    <meta name="robots" content="noindex" />
+    <title>NEXORA Console</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <section id="login-view" class="login">
+      <div class="login-card">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true">N</span>
+          <div>
+            <h1>NEXORA Console</h1>
+            <p class="muted">Device management for your account</p>
+          </div>
+        </div>
+        <form id="login-form" novalidate>
+          <label for="email">Email</label>
+          <input id="email" name="email" type="email" autocomplete="username" required placeholder="you@example.com" />
+          <label for="password">Password</label>
+          <input id="password" name="password" type="password" autocomplete="current-password" required minlength="12" placeholder="Your password" />
+          <button id="login-button" class="btn primary" type="submit">Sign in</button>
+          <p id="login-error" class="error" role="alert" hidden></p>
+        </form>
+        <p class="muted small">No public registration. Accounts are created by the owner bootstrap process.</p>
+      </div>
+    </section>
+
+    <section id="app-view" class="app" hidden>
+      <header class="topbar">
+        <div class="brand small-brand">
+          <span class="brand-mark" aria-hidden="true">N</span>
+          <strong>NEXORA</strong>
+        </div>
+        <nav class="tabs" aria-label="Sections">
+          <button class="tab" data-view="overview" type="button">Overview</button>
+          <button class="tab" data-view="devices" type="button">Devices</button>
+        </nav>
+        <div class="account">
+          <span id="account-email" class="muted"></span>
+          <button id="logout-button" class="btn ghost" type="button">Sign out</button>
+        </div>
+      </header>
+
+      <main>
+        <section id="overview" class="view" hidden>
+          <div class="view-head">
+            <h2>Overview</h2>
+            <button id="refresh-overview" class="btn ghost" type="button">Refresh</button>
+          </div>
+          <div class="stats">
+            <article class="card stat"><span class="label">Devices</span><strong id="stat-total">–</strong></article>
+            <article class="card stat"><span class="label">Active</span><strong id="stat-active">–</strong></article>
+            <article class="card stat"><span class="label">Online now</span><strong id="stat-online">–</strong></article>
+            <article class="card stat"><span class="label">Revoked</span><strong id="stat-revoked">–</strong></article>
+          </div>
+          <div class="grid">
+            <article class="card">
+              <h3>Service status</h3>
+              <ul id="service-status" class="status-list"><li class="muted">Checking…</li></ul>
+            </article>
+            <article class="card">
+              <h3>Account</h3>
+              <ul id="account-details" class="status-list"><li class="muted">Loading…</li></ul>
+            </article>
+          </div>
+          <p class="muted small">All values come from the live NEXORA API. Nothing on this page is simulated.</p>
+        </section>
+
+        <section id="devices" class="view" hidden>
+          <div class="view-head">
+            <h2>Devices</h2>
+            <button id="refresh-devices" class="btn ghost" type="button">Refresh</button>
+          </div>
+
+          <article class="card">
+            <h3>Pair a new device</h3>
+            <p class="muted small">Create a single-use code, then pair a device with it. Codes expire after 10 minutes.</p>
+            <div class="row">
+              <button id="create-pairing" class="btn primary" type="button">Create pairing code</button>
+              <output id="pairing-code" class="code" aria-live="polite"></output>
+            </div>
+            <form id="pair-form" class="pair-form" hidden>
+              <div class="field"><label for="pair-code">Pairing code</label><input id="pair-code" name="pairingCode" required /></div>
+              <div class="field"><label for="pair-uid">Device ID</label><input id="pair-uid" name="deviceUid" required minlength="8" placeholder="e.g. phone-2026-001" /></div>
+              <div class="field"><label for="pair-name">Device name</label><input id="pair-name" name="name" required maxlength="64" placeholder="Pixel 8" /></div>
+              <div class="field"><label for="pair-platform">Platform</label>
+                <select id="pair-platform" name="platform">
+                  <option value="android">android</option>
+                  <option value="ios">ios</option>
+                  <option value="web">web</option>
+                  <option value="desktop">desktop</option>
+                  <option value="unknown">unknown</option>
+                </select>
+              </div>
+              <button class="btn primary" type="submit">Pair device</button>
+            </form>
+            <p id="pair-result" class="note" hidden></p>
+          </article>
+
+          <div id="device-list" class="device-list" aria-live="polite"></div>
+        </section>
+      </main>
+    </section>
+
+    <div id="toast" class="toast" role="status" hidden></div>
+    <script src="./app.js" defer></script>
+  </body>
+</html>
