@@ -68,6 +68,12 @@ describe('loadEnv', () => {
     expect(() => loadEnv({ ...valid, NODE_ENV: 'development', ARGON2_MEMORY_KIB: '1024' })).not.toThrow();
   });
 
+  it('runs migrations on start only when asked', () => {
+    expect(loadEnv(valid).RUN_MIGRATIONS_ON_START).toBe(false);
+    expect(loadEnv({ ...valid, RUN_MIGRATIONS_ON_START: 'true' }).RUN_MIGRATIONS_ON_START).toBe(true);
+    expect(() => loadEnv({ ...valid, RUN_MIGRATIONS_ON_START: 'yes' })).toThrow(/RUN_MIGRATIONS_ON_START/u);
+  });
+
   it('rejects non-PostgreSQL database URLs', () => {
     expect(() => loadEnv({ ...valid, DATABASE_URL: 'mysql://user@localhost/db' })).toThrow(/DATABASE_URL/u);
   });

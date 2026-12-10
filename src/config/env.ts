@@ -38,7 +38,10 @@ const databaseShape = {
   // Without this flag the app refuses to start, so TLS is never silently unverified.
   DATABASE_SSL_ALLOW_UNVERIFIED: booleanString,
   DATABASE_POOL_MAX: z.coerce.number().int().min(1).max(100).default(10),
-  MIGRATIONS_DIR: z.string().min(1).default('drizzle'),
+      MIGRATIONS_DIR: z.string().min(1).default('drizzle'),
+    // Opt-in for hosts without a pre-deploy step (for example Render's free plan).
+    // Migrations run under an advisory lock, so several instances cannot collide.
+    RUN_MIGRATIONS_ON_START: booleanString,
   MIGRATION_LOCK_TIMEOUT_SECONDS: z.coerce.number().int().min(1).max(3600).default(60),
 };
 

@@ -122,6 +122,7 @@ Docker Compose validates the whole file, so `POSTGRES_PASSWORD` must be set in `
 | `DATABASE_POOL_MAX` | no | `10` | Maximum pooled connections. |
 | `MIGRATIONS_DIR` | no | `drizzle` | Migration folder, relative to the working directory. |
 | `MIGRATION_LOCK_TIMEOUT_SECONDS` | no | `60` | How long the migration runner waits for the advisory lock before failing. |
+| `RUN_MIGRATIONS_ON_START` | no | `false` | Apply pending migrations before the API starts. Needed on hosts without a pre-deploy step, such as Render's free plan. Safe with many instances: migrations run under an advisory lock. |
 | `JWT_ACCESS_SECRET` | yes | none | HS256 signing secret, at least 32 characters. Rotating it invalidates all access tokens. |
 | `JWT_ISSUER` | no | `nexora-backend` | `iss` claim, checked on verification. |
 | `JWT_AUDIENCE` | no | `nexora-dashboard` | `aud` claim, checked on verification. |

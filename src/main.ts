@@ -2,6 +2,7 @@ import { buildApp } from './app.js';
 import { loadEnv } from './config/env.js';
 import type { Env } from './config/env.js';
 import { createDatabase } from './db/client.js';
+import { runMigrations } from './db/migrator.js';
 import { assertSchemaUpToDate, resolveMigrationsDir } from './db/schema-check.js';
 
 function readEnvOrExit(): Env {
@@ -19,6 +20,9 @@ async function main(): Promise<void> {
   const app = await buildApp({ env, database });
 
   try {
+    if (env.RUN_MIGRATIONS_ON_START) {
+      await runMigrations(env, (message) => app.log.info(message));
+    }
     await assertSchemaUpToDate(database.pool, resolveMigrationsDir(env));
   } catch (error) {
     app.log.fatal({ err: error }, 'Schema check failed');
