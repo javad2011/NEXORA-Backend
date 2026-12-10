@@ -8,7 +8,7 @@ export interface RequestMeta {
 export function getRequestMeta(request: FastifyRequest): RequestMeta {
   const userAgent = request.headers['user-agent'];
   return {
-    ipAddress: request.ip ?? null,
+    ipAddress: request.clientIp || request.ip || null,
     userAgent: typeof userAgent === 'string' ? userAgent.slice(0, 255) : null,
   };
 }

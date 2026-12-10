@@ -7,6 +7,7 @@ declare module 'fastify' {
 
   interface FastifyRequest {
     auth: { ownerId: string; sessionId: string } | null;
+    clientIp: string;
   }
 
   interface FastifyContextConfig {

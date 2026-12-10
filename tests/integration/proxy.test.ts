@@ -9,13 +9,16 @@ afterEach(async () => {
   context = undefined;
 });
 
-async function failedLoginIp(overrides: Record<string, string>): Promise<string | null> {
+async function failedLoginIp(
+  overrides: Record<string, string>,
+  headers: Record<string, string> = { 'x-forwarded-for': '1.1.1.1, 198.51.100.7' },
+): Promise<string | null> {
   context = await createTestContext(overrides);
   await resetDatabase(context.database);
   await context.app.inject({
     method: 'POST',
     url: '/api/v1/auth/login',
-    headers: { 'x-forwarded-for': '1.1.1.1, 198.51.100.7', 'user-agent': 'proxy-test' },
+    headers: { ...headers, 'user-agent': 'proxy-test' },
     payload: { email: 'nobody@example.test', password: 'wrong-password' },
   });
   const rows = await context.database.pool.query<{ ip_address: string | null }>(
@@ -31,5 +34,15 @@ describe('client IP behind a proxy', () => {
 
   it('ignores forwarded headers when proxy trust is off', async () => {
     expect(await failedLoginIp({})).not.toBe('198.51.100.7');
+  });
+
+  it('uses the host client-IP header when it is configured', async () => {
+    const ip = await failedLoginIp({ TRUSTED_CLIENT_IP_HEADER: 'cf-connecting-ip' }, { 'cf-connecting-ip': '203.0.113.9' });
+    expect(ip).toBe('203.0.113.9');
+  });
+
+  it('ignores a host header value that is not an IP', async () => {
+    const ip = await failedLoginIp({ TRUSTED_CLIENT_IP_HEADER: 'cf-connecting-ip' }, { 'cf-connecting-ip': 'spoofed' });
+    expect(ip).toBe('127.0.0.1');
   });
 });

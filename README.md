@@ -107,7 +107,8 @@ Docker Compose validates the whole file, so `POSTGRES_PASSWORD` must be set in `
 | `HOST` | no | `0.0.0.0` | Interface the HTTP server binds to. |
 | `PORT` | no | `3000` | HTTP port. |
 | `LOG_LEVEL` | no | `info` | `fatal`, `error`, `warn`, `info`, `debug`, `trace` or `silent`. |
-| `TRUST_PROXY` | no | `false` | Set `true` behind exactly one reverse proxy you control (Render, nginx). Client IPs then come from the last `X-Forwarded-For` entry, so rate limits and audit logs use the real client. |
+| `TRUST_PROXY` | no | `false` | Set `true` behind exactly one reverse proxy you control (Render, nginx). Client IPs then come from the last `X-Forwarded-For` entry. |
+| `TRUSTED_CLIENT_IP_HEADER` | no | unset | Header your host sets with the real client address, for example `cf-connecting-ip` on Render. Values that are not IP addresses are ignored. Rate limits and audit logs then use the real client. |
 | `ALLOWED_ORIGINS` | no | empty | Comma-separated explicit CORS origins (for example `https://dashboard.example.com`). Empty disables CORS. Wildcards are rejected. |
 | `BODY_LIMIT_BYTES` | no | `65536` | Maximum request body size (1 KiB to 10 MiB). |
 | `RATE_LIMIT_GLOBAL_MAX` | no | `300` | Requests allowed per client IP per window on all routes except health. |

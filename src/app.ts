@@ -22,6 +22,7 @@ import { createAuthGuard } from './plugins/auth-guard.js';
 import { registerErrorHandlers } from './plugins/error-handler.js';
 import { createJwtService } from './security/jwt.js';
 import { createPasswordHasher } from './security/password.js';
+import { resolveClientIp } from './shared/client-ip.js';
 import { AppError } from './shared/errors.js';
 import type { RouteRecord } from './shared/route-registry.js';
 
@@ -48,6 +49,10 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
   const routeRegistry: RouteRecord[] = [];
   app.decorate('routeRegistry', routeRegistry);
   app.decorateRequest('auth', null);
+  app.decorateRequest('clientIp', '');
+  app.addHook('onRequest', async (request) => {
+    request.clientIp = resolveClientIp(request, env.TRUSTED_CLIENT_IP_HEADER);
+  });
   app.addHook('onRoute', (route) => {
     const methods = Array.isArray(route.method) ? route.method : [route.method];
     routeRegistry.push({
@@ -72,6 +77,8 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
     global: true,
     max: env.RATE_LIMIT_GLOBAL_MAX,
     timeWindow: env.RATE_LIMIT_WINDOW_SECONDS * 1000,
+    // One bucket per real client, not per proxy.
+    keyGenerator: (request) => request.clientIp || request.ip,
     errorResponseBuilder: (_request, context) =>
       new AppError(429, 'rate_limited', `Rate limit exceeded, retry in ${context.after}`),
   });

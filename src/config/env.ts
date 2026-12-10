@@ -101,6 +101,14 @@ export const envSchema = z
     PORT: z.coerce.number().int().min(1).max(65535).default(3000),
     LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
     TRUST_PROXY: booleanString,
+    // Header a trusted host sets with the real client address (for example
+    // cf-connecting-ip behind Cloudflare on Render). Unset means use the socket address.
+    TRUSTED_CLIENT_IP_HEADER: z
+      .string()
+      .trim()
+      .toLowerCase()
+      .regex(/^[a-z0-9-]+$/u, 'must be a lower-case HTTP header name')
+      .optional(),
     ALLOWED_ORIGINS: allowedOrigins,
     BODY_LIMIT_BYTES: z.coerce.number().int().min(1024).max(10_485_760).default(65_536),
     RATE_LIMIT_GLOBAL_MAX: z.coerce.number().int().min(1).max(1_000_000).default(300),
