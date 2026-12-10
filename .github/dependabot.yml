@@ -1,0 +1,23 @@
+version: 2
+
+# Keeps dependencies and pinned actions current. Pull requests created by
+# Dependabot run the CI workflow, so a breaking update is visible before merge.
+updates:
+  - package-ecosystem: npm
+    directory: "/"
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      dev-dependencies:
+        dependency-type: development
+      production-dependencies:
+        dependency-type: production
+        update-types:
+          - minor
+          - patch
+
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
