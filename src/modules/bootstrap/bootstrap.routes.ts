@@ -31,4 +31,26 @@ export function registerBootstrapRoutes(app: FastifyInstance, deps: BootstrapRou
       return reply.status(201).send({ owner: { id: owner.id, email: owner.email } });
     },
   );
+
+  app.post(
+    '/api/v1/bootstrap/recover',
+    {
+      config: {
+        rateLimit: { max: deps.env.AUTH_RATE_LIMIT_MAX, timeWindow: deps.env.RATE_LIMIT_WINDOW_SECONDS * 1000 },
+      },
+    },
+    async (request, reply) => {
+      const body = bootstrapBodySchema.parse(request.body);
+      const header = request.headers['x-bootstrap-token'];
+      const owner = await deps.bootstrap.recoverOwner(
+        {
+          email: body.email,
+          password: body.password,
+          providedToken: typeof header === 'string' ? header : undefined,
+        },
+        getRequestMeta(request),
+      );
+      return reply.status(200).send({ owner: { id: owner.id, email: owner.email } });
+    },
+  );
 }

@@ -8,18 +8,20 @@ import { safeEqual } from '../../security/tokens.js';
 import { forbidden, notFound } from '../../shared/errors.js';
 import type { RequestMeta } from '../../shared/request-meta.js';
 import type { AuditService } from '../audit/audit.service.js';
+import type { SessionService } from '../auth/session.service.js';
 
 export interface BootstrapServiceDeps {
   db: Database;
   env: Pick<Env, 'BOOTSTRAP_TOKEN'>;
   hasher: PasswordHasher;
   audit: AuditService;
+  sessions: SessionService;
 }
 
 export type BootstrapService = ReturnType<typeof createBootstrapService>;
 
 export function createBootstrapService(deps: BootstrapServiceDeps) {
-  const { db, env, hasher, audit } = deps;
+  const { db, env, hasher, audit, sessions } = deps;
 
   async function isCompleted(): Promise<boolean> {
     const state = await db.select({ id: bootstrapState.id }).from(bootstrapState).limit(1);
@@ -84,5 +86,72 @@ export function createBootstrapService(deps: BootstrapServiceDeps) {
     return created;
   }
 
-  return { isCompleted, createFirstOwner };
+  async function recoverOwner(
+    input: { email: string; password: string; providedToken: string | undefined },
+    meta: RequestMeta,
+  ) {
+    const configuredToken = env.BOOTSTRAP_TOKEN;
+    if (!configuredToken) {
+      throw notFound();
+    }
+
+    if (!input.providedToken || !safeEqual(input.providedToken, configuredToken)) {
+      await audit.record({
+        action: 'bootstrap.rejected',
+        ipAddress: meta.ipAddress,
+        userAgent: meta.userAgent,
+      });
+      throw forbidden('invalid_bootstrap_token', 'Invalid bootstrap token');
+    }
+
+    const existingOwners = await db.select().from(owners);
+    if (existingOwners.length === 0) {
+      throw notFound();
+    }
+    if (existingOwners.length > 1) {
+      throw forbidden('ambiguous_owner', 'Multiple owners exist; recovery is not automatic');
+    }
+
+    const owner = existingOwners[0];
+    if (!owner) {
+      throw notFound();
+    }
+
+    const normalizedEmail = input.email.trim().toLowerCase();
+    if (owner.email !== normalizedEmail) {
+      await audit.record({
+        action: 'bootstrap.rejected',
+        ownerId: owner.id,
+        ipAddress: meta.ipAddress,
+        userAgent: meta.userAgent,
+        metadata: { reason: 'email_mismatch' },
+      });
+      throw forbidden('invalid_credentials', 'Email does not match the owner account');
+    }
+
+    const passwordHash = await hasher.hash(input.password);
+
+    await db
+      .update(owners)
+      .set({
+        passwordHash,
+        failedLoginCount: 0,
+        lockedUntil: null,
+        updatedAt: new Date(),
+      })
+      .where(eq(owners.id, owner.id));
+
+    await sessions.revokeAllForOwner(owner.id);
+
+    await audit.record({
+      action: 'bootstrap.owner_recovered',
+      ownerId: owner.id,
+      ipAddress: meta.ipAddress,
+      userAgent: meta.userAgent,
+    });
+
+    return { id: owner.id, email: owner.email };
+  }
+
+  return { isCompleted, createFirstOwner, recoverOwner };
 }

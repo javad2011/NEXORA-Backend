@@ -102,7 +102,7 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
   const sessions = createSessionService({ db, jwt, audit, env });
   const auth = createAuthService({ db, env, hasher, sessions, audit });
   const totp = createTotpService({ db, env, audit });
-  const bootstrap = createBootstrapService({ db, env, hasher, audit });
+  const bootstrap = createBootstrapService({ db, env, hasher, audit, sessions });
   const bus = createDeviceEventBus();
   const devices = createDeviceService({ db, env, audit, bus });
   const authenticate = createAuthGuard({ jwt, sessions });
