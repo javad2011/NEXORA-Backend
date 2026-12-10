@@ -38,7 +38,9 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
       level: env.LOG_LEVEL,
       redact: ['req.headers.authorization', 'req.headers["x-bootstrap-token"]', 'req.headers.cookie'],
     },
-    trustProxy: env.TRUST_PROXY,
+    // Trust one hop: the Render or nginx proxy in front of the app. A bare `true` would
+    // trust client-supplied X-Forwarded-For entries, which would let a caller spoof the IP.
+    trustProxy: env.TRUST_PROXY ? (_address: string, hop: number) => hop < 1 : false,
     bodyLimit: env.BODY_LIMIT_BYTES,
     requestIdHeader: 'x-request-id',
   });

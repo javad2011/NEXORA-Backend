@@ -7,7 +7,7 @@ import type { PasswordHasher } from '../../security/password.js';
 import { hashRecoveryCode } from '../../security/recovery-codes.js';
 import { verifyTotp } from '../../security/totp.js';
 import type { AppError } from '../../shared/errors.js';
-import { unauthorized } from '../../shared/errors.js';
+import { badRequest, unauthorized } from '../../shared/errors.js';
 import type { RequestMeta } from '../../shared/request-meta.js';
 import type { AuditService } from '../audit/audit.service.js';
 import type { LoginBody } from './auth.schemas.js';
@@ -181,5 +181,42 @@ export function createAuthService(deps: AuthServiceDeps) {
     return { id: owner.id, email: owner.email, totpEnabled: owner.totpEnabled, createdAt: owner.createdAt.toISOString() };
   }
 
-  return { login, getProfile };
+  async function changePassword(
+    ownerId: string,
+    input: { currentPassword: string; newPassword: string },
+    meta: RequestMeta,
+  ): Promise<void> {
+    const owner = (await db.select().from(owners).where(eq(owners.id, ownerId)).limit(1))[0];
+    if (!owner) {
+      throw unauthorized();
+    }
+
+    if (!(await hasher.verify(owner.passwordHash, input.currentPassword))) {
+      await audit.record({
+        action: 'auth.password_change_failed',
+        ownerId,
+        ipAddress: meta.ipAddress,
+        userAgent: meta.userAgent,
+        metadata: { reason: 'bad_current_password' },
+      });
+      throw badRequest('invalid_current_password', 'Current password is incorrect');
+    }
+
+    if (await hasher.verify(owner.passwordHash, input.newPassword)) {
+      throw badRequest('password_unchanged', 'The new password must be different from the current one');
+    }
+
+    const passwordHash = await hasher.hash(input.newPassword);
+    await db.update(owners).set({ passwordHash, updatedAt: new Date() }).where(eq(owners.id, ownerId));
+    // Every existing session is invalidated: a stolen refresh token stops working.
+    await sessions.revokeAllForOwner(ownerId);
+    await audit.record({
+      action: 'auth.password_changed',
+      ownerId,
+      ipAddress: meta.ipAddress,
+      userAgent: meta.userAgent,
+    });
+  }
+
+  return { login, getProfile, changePassword };
 }

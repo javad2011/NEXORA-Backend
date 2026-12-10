@@ -3,7 +3,12 @@ import type { Env } from '../../config/env.js';
 import { protectedRoute, requireAuth } from '../../plugins/auth-guard.js';
 import type { AuthGuard } from '../../plugins/auth-guard.js';
 import { getRequestMeta } from '../../shared/request-meta.js';
-import { loginBodySchema, refreshBodySchema, totpConfirmBodySchema } from './auth.schemas.js';
+import {
+  changePasswordBodySchema,
+  loginBodySchema,
+  refreshBodySchema,
+  totpConfirmBodySchema,
+} from './auth.schemas.js';
 import type { AuthService } from './auth.service.js';
 import type { SessionService } from './session.service.js';
 import type { TotpService } from './totp.service.js';
@@ -36,6 +41,13 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
   app.post('/api/v1/auth/logout', { config: strictLimit }, async (request, reply) => {
     const body = refreshBodySchema.parse(request.body);
     await deps.sessions.revokeByRefreshToken(body.refreshToken, getRequestMeta(request));
+    return reply.status(204).send();
+  });
+
+  app.post('/api/v1/auth/password', protectedRoute(deps.authenticate, strictLimit), async (request, reply) => {
+    const { ownerId } = requireAuth(request);
+    const body = changePasswordBodySchema.parse(request.body);
+    await deps.auth.changePassword(ownerId, body, getRequestMeta(request));
     return reply.status(204).send();
   });
 

@@ -148,6 +148,15 @@ export function createSessionService(deps: SessionServiceDeps) {
     });
   }
 
+  async function revokeAllForOwner(ownerId: string): Promise<number> {
+    const revoked = await db
+      .update(refreshTokens)
+      .set({ revokedAt: new Date() })
+      .where(and(eq(refreshTokens.ownerId, ownerId), isNull(refreshTokens.revokedAt)))
+      .returning({ id: refreshTokens.id });
+    return revoked.length;
+  }
+
   async function isSessionActive(ownerId: string, familyId: string): Promise<boolean> {
     const rows = await db
       .select({ id: refreshTokens.id })
@@ -164,5 +173,5 @@ export function createSessionService(deps: SessionServiceDeps) {
     return rows.length > 0;
   }
 
-  return { issue, rotate, revokeByRefreshToken, isSessionActive };
+  return { issue, rotate, revokeByRefreshToken, isSessionActive, revokeAllForOwner };
 }

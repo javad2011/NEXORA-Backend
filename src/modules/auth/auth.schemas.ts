@@ -23,6 +23,13 @@ export const loginBodySchema = z
     message: 'Provide either totpCode or recoveryCode, not both',
   });
 
+export const changePasswordBodySchema = z
+  .object({
+    currentPassword: z.string().min(1).max(128),
+    newPassword: newPasswordSchema,
+  })
+  .strict();
+
 export const refreshBodySchema = z
   .object({
     refreshToken: z.string().min(20).max(200),

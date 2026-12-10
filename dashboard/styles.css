@@ -158,3 +158,12 @@ main { width: min(1080px, 100%); margin: 0 auto; padding: 22px 18px 60px; flex: 
   .btn { padding: 11px 14px; }
   .rename-input { max-width: 100%; }
 }
+
+.password-form {
+  display: grid;
+  gap: 12px;
+  margin-top: 20px;
+}
+.password-form h3 {
+  margin: 0;
+}

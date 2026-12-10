@@ -107,7 +107,7 @@ Docker Compose validates the whole file, so `POSTGRES_PASSWORD` must be set in `
 | `HOST` | no | `0.0.0.0` | Interface the HTTP server binds to. |
 | `PORT` | no | `3000` | HTTP port. |
 | `LOG_LEVEL` | no | `info` | `fatal`, `error`, `warn`, `info`, `debug`, `trace` or `silent`. |
-| `TRUST_PROXY` | no | `false` | Set `true` only behind a reverse proxy you control, so client IPs (rate limiting, audit log) come from `X-Forwarded-For`. |
+| `TRUST_PROXY` | no | `false` | Set `true` behind exactly one reverse proxy you control (Render, nginx). Client IPs then come from the last `X-Forwarded-For` entry, so rate limits and audit logs use the real client. |
 | `ALLOWED_ORIGINS` | no | empty | Comma-separated explicit CORS origins (for example `https://dashboard.example.com`). Empty disables CORS. Wildcards are rejected. |
 | `BODY_LIMIT_BYTES` | no | `65536` | Maximum request body size (1 KiB to 10 MiB). |
 | `RATE_LIMIT_GLOBAL_MAX` | no | `300` | Requests allowed per client IP per window on all routes except health. |
@@ -154,6 +154,7 @@ All JSON. Errors use `{ "error": { "code": "...", "message": "..." } }`.
 | POST | `/api/v1/auth/refresh` | none | Body: `refreshToken`. Rotates the refresh token. |
 | POST | `/api/v1/auth/logout` | none | Body: `refreshToken`. Revokes the session. Always 204. |
 | GET | `/api/v1/auth/me` | Bearer | Current owner. |
+| POST | `/api/v1/auth/password` | Bearer | Body: `currentPassword`, `newPassword` (12+ chars). Revokes every session. |
 | POST | `/api/v1/auth/2fa/setup` | Bearer | Returns a new pending TOTP `secret` and `otpauthUri`. |
 | POST | `/api/v1/auth/2fa/verify` | Bearer | Body: `code`. Enables TOTP and returns ten one-time `recoveryCodes` (shown once). |
 

@@ -38,6 +38,7 @@ function saveSession() {
     accessToken: state.accessToken,
     refreshToken: state.refreshToken,
     email: state.email,
+    tokenExpiresAt: state.tokenExpiresAt ? state.tokenExpiresAt.toISOString() : null,
   }));
 }
 
@@ -75,7 +76,16 @@ async function apiCall(path, { method = 'GET', body, headers = {}, retry = true 
   return payload;
 }
 
-async function refreshSession() {
+// One refresh at a time. Two parallel refreshes would present a used token, and the
+// API treats that as reuse: it revokes the whole session.
+let refreshInFlight = null;
+
+function refreshSession() {
+  refreshInFlight ??= doRefreshSession().finally(() => { refreshInFlight = null; });
+  return refreshInFlight;
+}
+
+async function doRefreshSession() {
   if (!state.refreshToken) return false;
   const response = await fetch('/api/v1/auth/refresh', {
     method: 'POST',
@@ -302,6 +312,26 @@ function wireApp() {
     switchView(location.hash.replace('#', '') === 'devices' ? 'devices' : 'overview');
   });
 
+  $('password-form').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const button = event.currentTarget.querySelector('button[type="submit"]');
+    button.disabled = true;
+    try {
+      await apiCall('/auth/password', {
+        method: 'POST',
+        body: { currentPassword: $('current-password').value, newPassword: $('new-password').value },
+        retry: false,
+      });
+      $('password-form').reset();
+      clearSession();
+      showLogin('Password changed. Sign in again with the new password.');
+    } catch (error) {
+      toast(error.message, true);
+    } finally {
+      button.disabled = false;
+    }
+  });
+
   $('refresh-overview').addEventListener('click', loadOverview);
   $('refresh-devices').addEventListener('click', loadDevices);
 
@@ -362,6 +392,7 @@ async function boot() {
       state.accessToken = stored.accessToken;
       state.refreshToken = stored.refreshToken;
       state.email = stored.email ?? null;
+      state.tokenExpiresAt = stored.tokenExpiresAt ? new Date(stored.tokenExpiresAt) : null;
       const me = await apiCall('/auth/me');
       state.email = me.email;
       showApp();
