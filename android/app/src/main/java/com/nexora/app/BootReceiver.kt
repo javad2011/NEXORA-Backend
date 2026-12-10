@@ -11,6 +11,7 @@ class BootReceiver : BroadcastReceiver() {
         if (Prefs.isConfigured) {
             val serviceIntent = Intent(context, NexoraService::class.java)
             context.startForegroundService(serviceIntent)
+            RecoveryScheduler.schedule(context)
         }
     }
 }

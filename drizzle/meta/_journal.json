@@ -29,6 +29,13 @@
       "when": 1765418400000,
       "tag": "0003_commands_and_sim",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1765504800000,
+      "tag": "0004_phase2_connection",
+      "breakpoints": true
     }
   ]
 }

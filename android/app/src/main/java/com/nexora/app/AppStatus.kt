@@ -10,6 +10,8 @@ object AppStatus {
     @Volatile var batteryLevel: Int = 0
     @Volatile var deviceStatus: String = "idle"
     @Volatile var lastSync: String = "—"
+    @Volatile var lastSuccessfulConnection: String = "—"
+    @Volatile var reconnectionAttempts: Int = 0
 
     fun colorFor(status: String): Int = when (status) {
         "connected" -> Color.parseColor("#00C853")

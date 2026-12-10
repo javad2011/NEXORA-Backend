@@ -12,15 +12,23 @@ import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.os.Build
 import android.os.IBinder
-import org.json.JSONObject
+import androidx.work.WorkManager
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
 
 class NexoraService : Service() {
     private val channelId = "nexora"
-    private var running = false
+    private val running = AtomicBoolean(false)
+    private val lock: Any = java.lang.Object()
     private var thread: Thread? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var lastNetwork: Boolean = false
-    private var backoff = 5000L
+    private val backoffSteps = longArrayOf(2000L, 5000L, 10000L, 20000L, 30000L)
+    private var backoffIndex = 0
+    private var reconnectAttempts = 0
+    private var authExpired = false
 
     override fun onCreate() {
         super.onCreate()
@@ -30,22 +38,33 @@ class NexoraService : Service() {
         registerNetworkCallback()
         Logger.log("Application Started")
         AppStatus.deviceStatus = "running"
+        RecoveryScheduler.schedule(this)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
+            running.set(false)
+            wake()
+            thread?.interrupt()
+            RecoveryScheduler.cancel(this)
+            stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
             return START_NOT_STICKY
         }
-        if (!running) {
-            running = true
+        if (authExpired) {
+            authExpired = false
+        }
+        if (!running.get()) {
+            running.set(true)
             thread = Thread { runLoop() }.apply { start() }
         }
+        RecoveryScheduler.schedule(this)
         return START_STICKY
     }
 
     override fun onDestroy() {
-        running = false
+        running.set(false)
+        wake()
         thread?.interrupt()
         unregisterNetworkCallback()
         Logger.log("Service Stopped")
@@ -58,7 +77,7 @@ class NexoraService : Service() {
 
     private fun runLoop() {
         Logger.log("Device Identified")
-        while (running) {
+        while (running.get() && !authExpired) {
             val network = DeviceInfo.networkAvailable(this)
             val netType = DeviceInfo.networkType(this)
             AppStatus.networkType = netType
@@ -68,18 +87,21 @@ class NexoraService : Service() {
                 if (network) {
                     Logger.log("Network Restored")
                     AppStatus.connectionStatus = "reconnecting"
+                    wake()
                 } else {
                     Logger.log("Connection Lost")
                     AppStatus.connectionStatus = "disconnected"
+                    recordDisconnection()
                 }
             }
             if (!network) {
                 Logger.log("Waiting for network")
                 AppStatus.serverStatus = "offline"
-                sleep(5000)
+                AppStatus.connectionStatus = "disconnected"
+                waitFor(30000L)
                 continue
             }
-            Logger.log("Connecting to Server")
+
             AppStatus.connectionStatus = "reconnecting"
             val start = System.currentTimeMillis()
             try {
@@ -89,7 +111,9 @@ class NexoraService : Service() {
                     DeviceInfo.batteryLevel(this),
                     DeviceInfo.isCharging(this),
                     network,
-                    0,
+                    netType,
+                    System.currentTimeMillis() - start,
+                    reconnectAttempts,
                     DeviceInfo.simInfo(this),
                 )
                 val ping = System.currentTimeMillis() - start
@@ -100,30 +124,52 @@ class NexoraService : Service() {
                     updateNotification("Connected · ${DeviceInfo.batteryLevel(this)}%")
                     AppStatus.connectionStatus = "connected"
                     AppStatus.serverStatus = "online"
-                    AppStatus.lastSync = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.getDefault()).format(java.util.Date())
-                    backoff = 5000L
-                    // Handle pending commands.
+                    val nowText = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
+                    AppStatus.lastSync = nowText
+                    AppStatus.lastSuccessfulConnection = nowText
+                    Prefs.lastSuccessfulConnectionAt = System.currentTimeMillis()
+                    AppStatus.reconnectionAttempts = 0
+                    reconnectAttempts = 0
+                    backoffIndex = 0
                     handleCommands(result.pendingCommands)
+                    waitFor(30000L)
                 } else {
+                    if (result.statusCode == 401 || result.statusCode == 403) {
+                        handleAuthExpired()
+                        return
+                    }
                     Logger.log("Connection Lost")
                     Logger.log("Reconnecting")
                     AppStatus.connectionStatus = "reconnecting"
                     AppStatus.serverStatus = "offline"
-                    sleep(backoff)
-                    backoff = (backoff * 2).coerceAtMost(60000L)
-                    continue
+                    reconnectAttempts += 1
+                    AppStatus.reconnectionAttempts = reconnectAttempts
+                    val delay = backoffSteps[backoffIndex]
+                    backoffIndex = (backoffIndex + 1).coerceAtMost(backoffSteps.size - 1)
+                    waitFor(delay)
                 }
             } catch (e: Exception) {
                 Logger.log("Connection Lost: ${e.message}")
                 Logger.log("Reconnecting")
                 AppStatus.connectionStatus = "reconnecting"
                 AppStatus.serverStatus = "offline"
-                sleep(backoff)
-                backoff = (backoff * 2).coerceAtMost(60000L)
-                continue
+                reconnectAttempts += 1
+                AppStatus.reconnectionAttempts = reconnectAttempts
+                val delay = backoffSteps[backoffIndex]
+                backoffIndex = (backoffIndex + 1).coerceAtMost(backoffSteps.size - 1)
+                waitFor(delay)
             }
-            sleep(30000)
         }
+    }
+
+    private fun handleAuthExpired() {
+        authExpired = true
+        running.set(false)
+        Logger.log("Authentication expired")
+        AppStatus.connectionStatus = "disconnected"
+        AppStatus.serverStatus = "offline"
+        updateNotification("Authentication expired")
+        stopSelf()
     }
 
     private fun handleCommands(commands: org.json.JSONArray) {
@@ -133,26 +179,25 @@ class NexoraService : Service() {
             val type = cmd.optString("type")
             Logger.log("Command received: $type")
             var status = "completed"
-            var result: JSONObject? = null
+            var result: org.json.JSONObject? = null
             var error: String? = null
             try {
                 when (type) {
                     "request_service_start" -> {
-                        // Service already running; acknowledge.
-                        result = JSONObject().put("service", "running")
+                        result = org.json.JSONObject().put("service", "running")
                     }
                     "request_service_stop" -> {
-                        // Stop requested by owner: stop self.
-                        result = JSONObject().put("service", "stopping")
-                        // Defer stop to after reporting.
-                        Thread { sleep(500); stopSelf() }.start()
+                        result = org.json.JSONObject().put("service", "stopping")
+                        Thread { Thread.sleep(500); stopSelf() }.start()
                     }
                     "request_connection_recovery" -> {
-                        // Force a reconnect cycle.
-                        result = JSONObject().put("recovery", "triggered")
+                        result = org.json.JSONObject().put("recovery", "triggered")
+                        reconnectAttempts = 0
+                        AppStatus.reconnectionAttempts = 0
+                        backoffIndex = 0
                     }
                     "refresh_status" -> {
-                        result = JSONObject()
+                        result = org.json.JSONObject()
                             .put("battery", DeviceInfo.batteryLevel(this))
                             .put("charging", DeviceInfo.isCharging(this))
                             .put("network", DeviceInfo.networkAvailable(this))
@@ -175,8 +220,23 @@ class NexoraService : Service() {
         }
     }
 
-    private fun sleep(ms: Long) {
-        try { Thread.sleep(ms) } catch (_: InterruptedException) { }
+    private fun recordDisconnection() {
+        Prefs.lastDisconnectedAt = System.currentTimeMillis()
+    }
+
+    private fun waitFor(ms: Long) {
+        synchronized(lock) {
+            try {
+                (lock as java.lang.Object).wait(ms)
+            } catch (_: InterruptedException) {
+            }
+        }
+    }
+
+    private fun wake() {
+        synchronized(lock) {
+            (lock as java.lang.Object).notifyAll()
+        }
     }
 
     private fun buildNotification(text: String): Notification {
@@ -216,10 +276,16 @@ class NexoraService : Service() {
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
                 Logger.log("Network available")
-                // Wake the loop quickly by interrupting sleep? Thread.sleep not interruptible easily; rely on next iteration.
+                lastNetwork = true
+                wake()
             }
             override fun onLost(network: Network) {
                 Logger.log("Network lost")
+                lastNetwork = false
+                wake()
+            }
+            override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+                wake()
             }
         }
         networkCallback = callback

@@ -38,7 +38,9 @@ export interface PublicDevice {
   batteryLevel: number | null;
   charging: boolean | null;
   networkAvailable: boolean | null;
+  networkType: string | null;
   pingMs: number | null;
+  reconnectionAttempts: number;
   simInfo: Record<string, unknown>;
   lastSeenAt: string | null;
   pairedAt: string;
@@ -93,7 +95,9 @@ export function createDeviceService(deps: DeviceServiceDeps) {
       batteryLevel: row.batteryLevel,
       charging: row.charging,
       networkAvailable: row.networkAvailable,
+      networkType: row.networkType,
       pingMs: row.pingMs,
+      reconnectionAttempts: row.reconnectionAttempts,
       simInfo: (row.simInfo as Record<string, unknown>) ?? {},
       lastSeenAt: row.lastSeenAt?.toISOString() ?? null,
       pairedAt: row.pairedAt.toISOString(),
@@ -380,7 +384,9 @@ export function createDeviceService(deps: DeviceServiceDeps) {
     if (input.batteryLevel !== undefined) changes.batteryLevel = input.batteryLevel;
     if (input.charging !== undefined) changes.charging = input.charging;
     if (input.networkAvailable !== undefined) changes.networkAvailable = input.networkAvailable;
+    if (input.networkType !== undefined) changes.networkType = input.networkType;
     if (input.pingMs !== undefined) changes.pingMs = input.pingMs;
+    if (input.reconnectionAttempts !== undefined) changes.reconnectionAttempts = input.reconnectionAttempts;
     if (input.manufacturer !== undefined) changes.manufacturer = input.manufacturer;
     if (input.model !== undefined) changes.model = input.model;
     if (input.osVersion !== undefined) changes.osVersion = input.osVersion;

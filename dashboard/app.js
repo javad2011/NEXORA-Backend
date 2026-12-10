@@ -248,8 +248,11 @@ function renderDevice(device, compact = false) {
     el('span', {}, 'App ', el('b', { text: device.appVersion || '—' })),
     el('span', {}, 'Battery ', el('b', { text: device.batteryLevel === null ? '—' : `${device.batteryLevel}% ${device.charging ? '(charging)' : ''}` })),
     el('span', {}, 'Network ', el('b', { text: device.networkAvailable === null ? '—' : (device.networkAvailable ? 'available' : 'offline') })),
+    el('span', {}, 'Network type ', el('b', { text: device.networkType || '—' })),
     el('span', {}, 'Ping ', el('b', { text: device.pingMs === null ? '—' : `${device.pingMs} ms` })),
-    el('span', {}, 'Last seen ', el('b', { text: fmt(device.lastSeenAt) })),
+    el('span', {}, 'Last successful connection ', el('b', { text: fmt(device.lastSeenAt) })),
+    el('span', {}, 'Last sync ', el('b', { text: fmt(device.lastSeenAt) })),
+    el('span', {}, 'Reconnection attempts ', el('b', { text: String(device.reconnectionAttempts ?? 0) })),
     el('span', {}, 'Paired ', el('b', { text: fmt(device.pairedAt) })),
   ));
 

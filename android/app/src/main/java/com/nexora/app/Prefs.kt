@@ -29,4 +29,12 @@ object Prefs {
 
     val isConfigured: Boolean
         get() = serverUrl.isNotBlank() && deviceToken.isNotBlank()
+
+    var lastDisconnectedAt: Long
+        get() = prefs.getLong("last_disconnected_at", 0L)
+        set(value) = prefs.edit().putLong("last_disconnected_at", value).apply()
+
+    var lastSuccessfulConnectionAt: Long
+        get() = prefs.getLong("last_successful_connection_at", 0L)
+        set(value) = prefs.edit().putLong("last_successful_connection_at", value).apply()
 }

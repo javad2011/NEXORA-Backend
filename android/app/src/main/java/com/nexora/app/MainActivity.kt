@@ -23,6 +23,8 @@ class MainActivity : Activity() {
     private lateinit var batteryText: TextView
     private lateinit var deviceText: TextView
     private lateinit var syncText: TextView
+    private lateinit var lastSuccessText: TextView
+    private lateinit var reconnectText: TextView
     private lateinit var logText: TextView
     private val handler = Handler(Looper.getMainLooper())
     private val refreshRunnable = object : Runnable {
@@ -35,6 +37,11 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Prefs.init(this)
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            if (checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 1001)
+            }
+        }
         Logger.listener = { line -> runOnUiThread { appendLog(line) } }
         if (!Prefs.isConfigured) {
             showSetup()
@@ -104,7 +111,9 @@ class MainActivity : Activity() {
         networkText = label("NETWORK TYPE", "—")
         batteryText = label("BATTERY LEVEL", "—")
         deviceText = label("DEVICE STATUS", "—")
+        lastSuccessText = label("LAST SUCCESSFUL CONNECTION", "—")
         syncText = label("LAST SYNC", "—")
+        reconnectText = label("RECONNECTION ATTEMPTS", "0")
 
         val startBtn = Button(this).apply { text = "Start service" }
         val stopBtn = Button(this).apply { text = "Stop service" }
@@ -121,7 +130,9 @@ class MainActivity : Activity() {
         layout.addView(networkText)
         layout.addView(batteryText)
         layout.addView(deviceText)
+        layout.addView(lastSuccessText)
         layout.addView(syncText)
+        layout.addView(reconnectText)
         layout.addView(startBtn)
         layout.addView(stopBtn)
         layout.addView(scroll)
@@ -150,6 +161,9 @@ class MainActivity : Activity() {
         batteryText.text = "BATTERY LEVEL: ${AppStatus.batteryLevel}%"
         deviceText.text = "DEVICE STATUS: ${AppStatus.deviceStatus}"
         syncText.text = "LAST SYNC: ${AppStatus.lastSync}"
+        lastSuccessText.text = "LAST SUCCESSFUL CONNECTION: ${AppStatus.lastSuccessfulConnection}"
+        reconnectText.text = "RECONNECTION ATTEMPTS: ${AppStatus.reconnectionAttempts}"
+        lastSuccessText.setTextColor(AppStatus.colorFor(if (AppStatus.lastSuccessfulConnection == "—") "unknown" else "connected"))
     }
 
     private fun startService() {
