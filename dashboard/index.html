@@ -39,6 +39,9 @@
         <nav class="tabs" aria-label="Sections">
           <button class="tab" data-view="overview" type="button">Overview</button>
           <button class="tab" data-view="devices" type="button">Devices</button>
+          <button class="tab" data-view="live" type="button">Live Monitor</button>
+          <button class="tab" data-view="logs" type="button">System Logs</button>
+          <button class="tab" data-view="security" type="button">Security</button>
         </nav>
         <div class="account">
           <span id="account-email" class="muted"></span>
@@ -56,7 +59,9 @@
             <article class="card stat"><span class="label">Devices</span><strong id="stat-total">–</strong></article>
             <article class="card stat"><span class="label">Active</span><strong id="stat-active">–</strong></article>
             <article class="card stat"><span class="label">Online now</span><strong id="stat-online">–</strong></article>
+            <article class="card stat"><span class="label">Offline</span><strong id="stat-offline">–</strong></article>
             <article class="card stat"><span class="label">Revoked</span><strong id="stat-revoked">–</strong></article>
+            <article class="card stat"><span class="label">Avg ping (ms)</span><strong id="stat-ping">–</strong></article>
           </div>
           <div class="grid">
             <article class="card">
@@ -64,18 +69,10 @@
               <ul id="service-status" class="status-list"><li class="muted">Checking…</li></ul>
             </article>
             <article class="card">
-              <h3>Account</h3>
-              <ul id="account-details" class="status-list"><li class="muted">Loading…</li></ul>
+              <h3>Recent activity</h3>
+              <ul id="recent-activity" class="status-list"><li class="muted">Loading…</li></ul>
             </article>
           </div>
-          <form id="password-form" class="card password-form">
-            <h3>Change password</h3>
-            <p class="muted small">Changing the password signs out every session, including this one.</p>
-            <div class="field"><label for="current-password">Current password</label><input id="current-password" name="currentPassword" type="password" autocomplete="current-password" required /></div>
-            <div class="field"><label for="new-password">New password</label><input id="new-password" name="newPassword" type="password" autocomplete="new-password" required minlength="12" /></div>
-            <button class="btn" type="submit">Update password</button>
-          </form>
-          <p class="muted small">All values come from the live NEXORA API. Nothing on this page is simulated.</p>
         </section>
 
         <section id="devices" class="view" hidden>
@@ -110,6 +107,66 @@
           </article>
 
           <div id="device-list" class="device-list" aria-live="polite"></div>
+        </section>
+
+        <section id="live" class="view" hidden>
+          <div class="view-head">
+            <h2>Live Monitor</h2>
+            <span id="live-status" class="pill warn">disconnected</span>
+          </div>
+          <article class="card">
+            <p class="muted small">Live device events appear here as they happen. No manual refresh needed.</p>
+            <ul id="live-feed" class="status-list"></ul>
+          </article>
+        </section>
+
+        <section id="logs" class="view" hidden>
+          <div class="view-head">
+            <h2>System Logs</h2>
+            <button id="refresh-logs" class="btn ghost" type="button">Refresh</button>
+          </div>
+          <article class="card">
+            <div class="row">
+              <select id="log-type">
+                <option value="">All types</option>
+                <option value="registered">registered</option>
+                <option value="connected">connected</option>
+                <option value="reconnected">reconnected</option>
+                <option value="disconnected">disconnected</option>
+                <option value="renamed">renamed</option>
+                <option value="revoked">revoked</option>
+                <option value="battery_low">battery_low</option>
+              </select>
+              <select id="log-device"><option value="">All devices</option></select>
+            </div>
+            <ul id="log-list" class="status-list"></ul>
+          </article>
+        </section>
+
+        <section id="security" class="view" hidden>
+          <div class="view-head">
+            <h2>Security</h2>
+          </div>
+          <div class="grid">
+            <article class="card">
+              <h3>Account</h3>
+              <ul id="account-details" class="status-list"><li class="muted">Loading…</li></ul>
+            </article>
+            <article class="card">
+              <h3>Change password</h3>
+              <p class="muted small">Changing the password signs out every session, including this one.</p>
+              <form id="password-form" class="password-form">
+                <div class="field"><label for="current-password">Current password</label><input id="current-password" name="currentPassword" type="password" autocomplete="current-password" required /></div>
+                <div class="field"><label for="new-password">New password</label><input id="new-password" name="newPassword" type="password" autocomplete="new-password" required minlength="12" /></div>
+                <button class="btn" type="submit">Update password</button>
+              </form>
+            </article>
+          </div>
+          <article class="card">
+            <h3>Registered devices</h3>
+            <p class="muted small">Revoke any device you do not recognise. Its token stops working immediately.</p>
+            <div id="security-devices" class="device-list"></div>
+          </article>
         </section>
       </main>
     </section>

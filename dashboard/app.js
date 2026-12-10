@@ -8,6 +8,8 @@ const state = {
   tokenExpiresAt: null,
   pairingCode: null,
   deviceTokens: new Map(),
+  sse: null,
+  logDeviceFilter: '',
 };
 
 const $ = (id) => document.getElementById(id);
@@ -49,6 +51,7 @@ function clearSession() {
   state.email = null;
   state.tokenExpiresAt = null;
   state.deviceTokens.clear();
+  stopLive();
 }
 
 async function apiCall(path, { method = 'GET', body, headers = {}, retry = true } = {}) {
@@ -76,10 +79,7 @@ async function apiCall(path, { method = 'GET', body, headers = {}, retry = true 
   return payload;
 }
 
-// One refresh at a time. Two parallel refreshes would present a used token, and the
-// API treats that as reuse: it revokes the whole session.
 let refreshInFlight = null;
-
 function refreshSession() {
   refreshInFlight ??= doRefreshSession().finally(() => { refreshInFlight = null; });
   return refreshInFlight;
@@ -113,17 +113,24 @@ function showApp() {
   $('app-view').hidden = false;
   $('account-email').textContent = state.email ?? '';
   const route = location.hash.replace('#', '') || 'overview';
-  switchView(route === 'devices' ? 'devices' : 'overview');
+  switchView(['overview','devices','live','logs','security'].includes(route) ? route : 'overview');
+  startLive();
 }
 
 function switchView(name) {
   for (const button of document.querySelectorAll('.tab')) {
     button.setAttribute('aria-current', button.dataset.view === name ? 'page' : 'false');
   }
-  $('overview').hidden = name !== 'overview';
-  $('devices').hidden = name !== 'devices';
+  for (const id of ['overview','devices','live','logs','security']) {
+    const node = $(id);
+    if (node) node.hidden = name !== id;
+  }
   location.hash = name;
-  if (name === 'overview') loadOverview(); else loadDevices();
+  if (name === 'overview') loadOverview();
+  else if (name === 'devices') loadDevices();
+  else if (name === 'live') renderLiveStatus();
+  else if (name === 'logs') loadLogs();
+  else if (name === 'security') loadSecurity();
 }
 
 function activityRow(label, value, tone) {
@@ -134,25 +141,32 @@ function activityRow(label, value, tone) {
   return row;
 }
 
+function eventRow(event) {
+  const item = el('li', {});
+  item.append(el('b', { text: fmt(event.createdAt) + ' ' }), el('span', { text: `[${event.type}] ${event.deviceName}: ${event.message}` }));
+  return item;
+}
+
 async function loadOverview() {
   const list = $('service-status');
   list.replaceChildren(activityRow('Checking…', ''));
   try {
-    const [health, ready, devices, me] = await Promise.all([
+    const [health, ready, overview] = await Promise.all([
       fetch('/health').then((r) => r.json().catch(() => ({ status: `http ${r.status}` }))),
       fetch('/ready').then((r) => r.json().catch(() => ({ status: `http ${r.status}` }))),
-      apiCall('/devices'),
-      apiCall('/auth/me'),
+      apiCall('/overview'),
     ]);
+    const me = await apiCall('/auth/me');
     state.email = me.email;
     $('account-email').textContent = me.email;
     saveSession();
 
-    const active = devices.devices.filter((device) => device.status === 'active');
-    $('stat-total').textContent = String(devices.devices.length);
-    $('stat-active').textContent = String(active.length);
-    $('stat-online').textContent = String(active.filter((device) => device.online).length);
-    $('stat-revoked').textContent = String(devices.devices.filter((device) => device.status === 'revoked').length);
+    $('stat-total').textContent = String(overview.totals.devices);
+    $('stat-active').textContent = String(overview.totals.active);
+    $('stat-online').textContent = String(overview.totals.online);
+    $('stat-offline').textContent = String(overview.totals.offline);
+    $('stat-revoked').textContent = String(overview.totals.revoked);
+    $('stat-ping').textContent = overview.averagePingMs === null ? '—' : String(overview.averagePingMs);
 
     list.replaceChildren(
       activityRow('API', health.status === 'ok' ? 'online' : String(health.status), health.status === 'ok' ? 'ok' : 'bad'),
@@ -160,12 +174,10 @@ async function loadOverview() {
       activityRow('Migrations', ready.checks?.migrations === 'ok' ? 'up to date' : String(ready.checks?.migrations ?? 'unknown'), ready.checks?.migrations === 'ok' ? 'ok' : 'warn'),
     );
 
-    $('account-details').replaceChildren(
-      activityRow('Email', me.email),
-      activityRow('Two-factor', me.totpEnabled ? 'enabled' : 'not enabled', me.totpEnabled ? 'ok' : 'warn'),
-      activityRow('Member since', fmt(me.createdAt)),
-      activityRow('Session valid until', fmt(state.tokenExpiresAt)),
-    );
+    const recent = $('recent-activity');
+    recent.replaceChildren();
+    if (overview.recentEvents.length === 0) recent.append(el('li', { class: 'muted', text: 'No activity yet.' }));
+    else for (const event of overview.recentEvents) recent.append(eventRow(event));
   } catch (error) {
     list.replaceChildren(activityRow('Could not load status', error.message, 'bad'));
     toast(error.message, true);
@@ -173,16 +185,25 @@ async function loadOverview() {
 }
 
 let deviceCache = [];
-
 async function loadDevices() {
   const container = $('device-list');
   try {
     const data = await apiCall('/devices');
     deviceCache = data.devices;
     renderDevices();
+    populateDeviceFilter();
   } catch (error) {
     container.replaceChildren(el('p', { class: 'empty', text: `Could not load devices: ${error.message}` }));
   }
+}
+
+function populateDeviceFilter() {
+  const select = $('log-device');
+  if (!select) return;
+  const current = select.value;
+  select.replaceChildren(el('option', { value: '', text: 'All devices' }));
+  for (const device of deviceCache) select.append(el('option', { value: device.id, text: device.name }));
+  select.value = current;
 }
 
 function renderDevices() {
@@ -193,9 +214,15 @@ function renderDevices() {
     return;
   }
   for (const device of deviceCache) container.append(renderDevice(device));
+  // security section mirror
+  const sec = $('security-devices');
+  if (sec) {
+    sec.replaceChildren();
+    for (const device of deviceCache) sec.append(renderDevice(device, true));
+  }
 }
 
-function renderDevice(device) {
+function renderDevice(device, compact = false) {
   const card = el('article', { class: 'device' });
   const title = el('div', { class: 'device-title' },
     el('h3', { text: device.name }),
@@ -204,16 +231,20 @@ function renderDevice(device) {
       ? el('span', { class: `pill ${device.online ? 'ok' : 'warn'}`, text: device.online ? 'online' : 'offline' })
       : '',
   );
-
   card.append(el('div', { class: 'device-head' },
     title,
     el('span', { class: 'muted small', text: `${device.platform} · ${device.deviceUid}` }),
   ));
-
   card.append(el('div', { class: 'device-meta' },
+    el('span', {}, 'Manufacturer ', el('b', { text: device.manufacturer || '—' })),
+    el('span', {}, 'Model ', el('b', { text: device.model || '—' })),
+    el('span', {}, 'Android ', el('b', { text: device.osVersion || '—' })),
+    el('span', {}, 'App ', el('b', { text: device.appVersion || '—' })),
+    el('span', {}, 'Battery ', el('b', { text: device.batteryLevel === null ? '—' : `${device.batteryLevel}% ${device.charging ? '(charging)' : ''}` })),
+    el('span', {}, 'Network ', el('b', { text: device.networkAvailable === null ? '—' : (device.networkAvailable ? 'available' : 'offline') })),
+    el('span', {}, 'Ping ', el('b', { text: device.pingMs === null ? '—' : `${device.pingMs} ms` })),
     el('span', {}, 'Last seen ', el('b', { text: fmt(device.lastSeenAt) })),
     el('span', {}, 'Paired ', el('b', { text: fmt(device.pairedAt) })),
-    el('span', {}, 'Revoked ', el('b', { text: fmt(device.revokedAt) })),
   ));
 
   const actions = el('div', { class: 'device-actions' });
@@ -231,19 +262,6 @@ function renderDevice(device) {
       } catch (error) { toast(error.message, true); renameButton.disabled = false; }
     });
 
-    const heartbeatButton = el('button', { class: 'btn', type: 'button', text: 'Send heartbeat' });
-    const token = state.deviceTokens.get(device.id);
-    heartbeatButton.disabled = !token;
-    heartbeatButton.title = token ? 'Send a heartbeat for this device' : 'Pair a device here to keep its token in this session';
-    heartbeatButton.addEventListener('click', async () => {
-      heartbeatButton.disabled = true;
-      try {
-        const updated = await apiCall('/devices/heartbeat', { method: 'POST', headers: { 'x-device-token': token } });
-        toast(`Heartbeat accepted. Device is ${updated.online ? 'online' : 'offline'}.`);
-        await loadDevices();
-      } catch (error) { toast(error.message, true); heartbeatButton.disabled = false; }
-    });
-
     const revokeButton = el('button', { class: 'btn danger', type: 'button', text: 'Revoke' });
     revokeButton.addEventListener('click', async () => {
       if (!confirm(`Revoke "${device.name}"? Its token stops working immediately.`)) return;
@@ -255,8 +273,7 @@ function renderDevice(device) {
         await loadDevices();
       } catch (error) { toast(error.message, true); revokeButton.disabled = false; }
     });
-
-    actions.append(renameInput, renameButton, heartbeatButton, revokeButton);
+    actions.append(renameInput, renameButton, revokeButton);
   }
   card.append(actions);
   return card;
@@ -309,7 +326,9 @@ function wireApp() {
   }
   window.addEventListener('hashchange', () => {
     if ($('app-view').hidden) return;
-    switchView(location.hash.replace('#', '') === 'devices' ? 'devices' : 'overview');
+    const allowed = ['overview','devices','live','logs','security'];
+    const route = location.hash.replace('#', '');
+    switchView(allowed.includes(route) ? route : 'overview');
   });
 
   $('password-form').addEventListener('submit', async (event) => {
@@ -334,6 +353,9 @@ function wireApp() {
 
   $('refresh-overview').addEventListener('click', loadOverview);
   $('refresh-devices').addEventListener('click', loadDevices);
+  $('refresh-logs').addEventListener('click', loadLogs);
+  $('log-type').addEventListener('change', loadLogs);
+  $('log-device').addEventListener('change', () => { state.logDeviceFilter = $('log-device').value; loadLogs(); });
 
   $('create-pairing').addEventListener('click', async (event) => {
     const button = event.currentTarget;
@@ -381,6 +403,102 @@ function wireApp() {
       button.disabled = false;
     }
   });
+}
+
+async function loadLogs() {
+  const type = $('log-type').value;
+  const deviceId = $('log-device').value;
+  const params = new URLSearchParams();
+  params.set('limit', '100');
+  if (type) params.set('type', type);
+  if (deviceId) params.set('deviceId', deviceId);
+  try {
+    const data = await apiCall('/activity?' + params.toString());
+    const list = $('log-list');
+    list.replaceChildren();
+    if (data.events.length === 0) list.append(el('li', { class: 'muted', text: 'No events.' }));
+    else for (const event of data.events) list.append(eventRow(event));
+  } catch (error) {
+    toast(error.message, true);
+  }
+}
+
+function prependLive(event) {
+  const list = $('live-feed');
+  const item = eventRow(event);
+  list.insertBefore(item, list.firstChild);
+  while (list.children.length > 50) list.removeChild(list.lastChild);
+}
+
+function renderLiveStatus() {
+  const status = $('live-status');
+  status.textContent = state.sse ? 'connected' : 'disconnected';
+  status.className = `pill ${state.sse ? 'ok' : 'warn'}`;
+}
+
+function startLive() {
+  if (state.sse) return;
+  const controller = new AbortController();
+  state.sseController = controller;
+  fetch('/api/v1/stream', {
+    headers: { authorization: `Bearer ${state.accessToken}` },
+    signal: controller.signal,
+  }).then(async (response) => {
+    if (!response.ok || !response.body) throw new Error('stream failed');
+    state.sse = true;
+    renderLiveStatus();
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const chunks = buffer.split('\n\n');
+      buffer = chunks.pop();
+      for (const chunk of chunks) {
+        const lines = chunk.split('\n');
+        let eventName = 'message';
+        let data = '';
+        for (const line of lines) {
+          if (line.startsWith('event:')) eventName = line.slice(6).trim();
+          else if (line.startsWith('data:')) data += line.slice(5).trim();
+        }
+        if (eventName === 'device-event' && data) {
+          try {
+            const event = JSON.parse(data);
+            prependLive(event);
+            loadOverview();
+          } catch { /* ignore */ }
+        }
+      }
+    }
+  }).catch(() => {
+    state.sse = false;
+    renderLiveStatus();
+  });
+}
+
+function stopLive() {
+  if (state.sseController) state.sseController.abort();
+  state.sseController = null;
+  state.sse = false;
+}
+
+async function loadSecurity() {
+  try {
+    const me = await apiCall('/auth/me');
+    const details = $('account-details');
+    details.replaceChildren(
+      activityRow('Email', me.email),
+      activityRow('Two-factor', me.totpEnabled ? 'enabled' : 'not enabled', me.totpEnabled ? 'ok' : 'warn'),
+      activityRow('Member since', fmt(me.createdAt)),
+      activityRow('Session valid until', fmt(state.tokenExpiresAt)),
+    );
+  } catch (error) {
+    toast(error.message, true);
+  }
+  await loadDevices();
 }
 
 async function boot() {

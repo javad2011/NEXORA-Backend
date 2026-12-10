@@ -80,6 +80,15 @@ export const devices = pgTable(
     platform: text('platform').notNull().default('unknown'),
     status: text('status').notNull().default('active'),
     credentialHash: text('credential_hash'),
+    manufacturer: text('manufacturer'),
+    model: text('model'),
+    osVersion: text('os_version'),
+    appVersion: text('app_version'),
+    batteryLevel: integer('battery_level'),
+    charging: boolean('charging'),
+    networkAvailable: boolean('network_available'),
+    pingMs: integer('ping_ms'),
+    presence: text('presence').notNull().default('offline'),
     lastSeenAt: timestamp('last_seen_at', { withTimezone: true }),
     pairedAt: timestamp('paired_at', { withTimezone: true }).notNull().defaultNow(),
     revokedAt: timestamp('revoked_at', { withTimezone: true }),
@@ -105,6 +114,27 @@ export const devicePairings = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [index('device_pairings_owner_id_idx').on(table.ownerId)],
+);
+
+export const deviceEvents = pgTable(
+  'device_events',
+  {
+    id: bigserial('id', { mode: 'number' }).primaryKey(),
+    ownerId: uuid('owner_id')
+      .notNull()
+      .references(() => owners.id, { onDelete: 'cascade' }),
+    deviceId: uuid('device_id')
+      .notNull()
+      .references(() => devices.id, { onDelete: 'cascade' }),
+    type: text('type').notNull(),
+    message: text('message').notNull(),
+    metadata: jsonb('metadata').$type<Record<string, unknown>>().notNull().default({}),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index('device_events_owner_created_idx').on(table.ownerId, table.createdAt),
+    index('device_events_device_created_idx').on(table.deviceId, table.createdAt),
+  ],
 );
 
 export const auditLogs = pgTable(

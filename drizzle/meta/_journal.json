@@ -15,6 +15,13 @@
       "when": 1765328400000,
       "tag": "0001_devices",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1765414800000,
+      "tag": "0002_device_telemetry",
+      "breakpoints": true
     }
   ]
 }

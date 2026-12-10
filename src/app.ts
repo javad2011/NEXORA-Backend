@@ -16,6 +16,7 @@ import { createTotpService } from './modules/auth/totp.service.js';
 import { registerBootstrapRoutes } from './modules/bootstrap/bootstrap.routes.js';
 import { registerDeviceRoutes } from './modules/devices/device.routes.js';
 import { createDeviceService } from './modules/devices/device.service.js';
+import { createDeviceEventBus } from './modules/devices/event-bus.js';
 import { createBootstrapService } from './modules/bootstrap/bootstrap.service.js';
 import { registerHealthRoutes } from './modules/health/health.routes.js';
 import { createAuthGuard } from './plugins/auth-guard.js';
@@ -102,8 +103,17 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
   const auth = createAuthService({ db, env, hasher, sessions, audit });
   const totp = createTotpService({ db, env, audit });
   const bootstrap = createBootstrapService({ db, env, hasher, audit });
-  const devices = createDeviceService({ db, env, audit });
+  const bus = createDeviceEventBus();
+  const devices = createDeviceService({ db, env, audit, bus });
   const authenticate = createAuthGuard({ jwt, sessions });
+
+  const sweeper = setInterval(() => {
+    void devices.sweepPresence().catch((error) => app.log.warn({ err: error }, 'presence sweep failed'));
+  }, 15_000);
+  sweeper.unref();
+  app.addHook('onClose', async () => {
+    clearInterval(sweeper);
+  });
 
   const migrationsDir = resolveMigrationsDir(env);
   const expectedMigrationCount = await readExpectedMigrationCount(migrationsDir);
@@ -111,7 +121,7 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
   registerHealthRoutes(app, { pool, expectedMigrationCount });
   registerBootstrapRoutes(app, { env, bootstrap });
   registerAuthRoutes(app, { env, auth, sessions, totp, authenticate });
-  registerDeviceRoutes(app, { env, devices, authenticate });
+  registerDeviceRoutes(app, { env, devices, bus, authenticate });
 
   app.get('/', async (_request, reply) => reply.redirect('/dashboard/', 302));
   await app.register(fastifyStatic, {

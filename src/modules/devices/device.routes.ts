@@ -4,12 +4,20 @@ import type { AuthGuard } from '../../plugins/auth-guard.js';
 import { protectedRoute, requireAuth } from '../../plugins/auth-guard.js';
 import { unauthorized } from '../../shared/errors.js';
 import { getRequestMeta } from '../../shared/request-meta.js';
-import { deviceParamSchema, pairDeviceBodySchema, renameDeviceBodySchema } from './device.schemas.js';
+import {
+  activityQuerySchema,
+  deviceParamSchema,
+  heartbeatBodySchema,
+  pairDeviceBodySchema,
+  renameDeviceBodySchema,
+} from './device.schemas.js';
+import type { DeviceEventBus } from './event-bus.js';
 import type { DeviceService } from './device.service.js';
 
 export interface DeviceRoutesDeps {
   env: Pick<Env, 'AUTH_RATE_LIMIT_MAX' | 'RATE_LIMIT_WINDOW_SECONDS'>;
   devices: DeviceService;
+  bus: DeviceEventBus;
   authenticate: AuthGuard;
 }
 
@@ -40,7 +48,8 @@ export function registerDeviceRoutes(app: FastifyInstance, deps: DeviceRoutesDep
     if (!device) {
       throw unauthorized('invalid_device_token', 'Invalid or revoked device token');
     }
-    return deps.devices.heartbeat(device.ownerId, device.id);
+    const body = heartbeatBodySchema.parse(request.body ?? {});
+    return deps.devices.heartbeat(device.ownerId, device.id, body);
   });
 
   app.get('/api/v1/devices', protectedRoute(deps.authenticate), async (request) => {
@@ -54,6 +63,13 @@ export function registerDeviceRoutes(app: FastifyInstance, deps: DeviceRoutesDep
     return deps.devices.getDevice(ownerId, params.id);
   });
 
+  app.get('/api/v1/devices/:id/events', protectedRoute(deps.authenticate), async (request) => {
+    const { ownerId } = requireAuth(request);
+    const params = deviceParamSchema.parse(request.params);
+    const query = activityQuerySchema.parse(request.query ?? {});
+    return { events: await deps.devices.deviceActivity(ownerId, params.id, query.limit) };
+  });
+
   app.patch('/api/v1/devices/:id', protectedRoute(deps.authenticate), async (request) => {
     const { ownerId } = requireAuth(request);
     const params = deviceParamSchema.parse(request.params);
@@ -65,5 +81,40 @@ export function registerDeviceRoutes(app: FastifyInstance, deps: DeviceRoutesDep
     const { ownerId } = requireAuth(request);
     const params = deviceParamSchema.parse(request.params);
     return deps.devices.revokeDevice(ownerId, params.id, getRequestMeta(request));
+  });
+
+  app.get('/api/v1/overview', protectedRoute(deps.authenticate), async (request) => {
+    const { ownerId } = requireAuth(request);
+    return deps.devices.overview(ownerId);
+  });
+
+  app.get('/api/v1/activity', protectedRoute(deps.authenticate), async (request) => {
+    const { ownerId } = requireAuth(request);
+    const query = activityQuerySchema.parse(request.query ?? {});
+    return { events: await deps.devices.listActivity(ownerId, query) };
+  });
+
+  app.get('/api/v1/stream', protectedRoute(deps.authenticate, { rateLimit: false }), async (request, reply) => {
+    const { ownerId } = requireAuth(request);
+    reply.hijack();
+    const raw = reply.raw;
+    raw.setHeader('Content-Type', 'text/event-stream');
+    raw.setHeader('Cache-Control', 'no-store');
+    raw.setHeader('Connection', 'keep-alive');
+    raw.write(': connected\n\n');
+    const unsubscribe = deps.bus.subscribe(ownerId, (event) => {
+      raw.write(`event: device-event\ndata: ${JSON.stringify(event)}\n\n`);
+    });
+    const keepAlive = setInterval(() => {
+      try {
+        raw.write(': ping\n\n');
+      } catch {
+        // The client went away; the close handler below cleans up.
+      }
+    }, 20_000);
+    request.raw.on('close', () => {
+      clearInterval(keepAlive);
+      unsubscribe();
+    });
   });
 }

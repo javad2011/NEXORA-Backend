@@ -26,12 +26,39 @@ export const pairDeviceBodySchema = z
     deviceUid: deviceUidSchema,
     name: deviceNameSchema,
     platform: devicePlatformSchema.default('unknown'),
+    manufacturer: z.string().trim().max(80).optional(),
+    model: z.string().trim().max(80).optional(),
+    osVersion: z.string().trim().max(40).optional(),
+    appVersion: z.string().trim().max(40).optional(),
   })
   .strict();
 
 export const renameDeviceBodySchema = z
   .object({
     name: deviceNameSchema,
+  })
+  .strict();
+
+export const heartbeatBodySchema = z
+  .object({
+    batteryLevel: z.number().int().min(0).max(100).optional(),
+    charging: z.boolean().optional(),
+    networkAvailable: z.boolean().optional(),
+    pingMs: z.number().int().min(0).max(60_000).optional(),
+    manufacturer: z.string().trim().max(80).optional(),
+    model: z.string().trim().max(80).optional(),
+    osVersion: z.string().trim().max(40).optional(),
+    appVersion: z.string().trim().max(40).optional(),
+  })
+  .strict();
+
+export const activityQuerySchema = z
+  .object({
+    limit: z.coerce.number().int().min(1).max(200).default(50),
+    type: z
+      .enum(['registered', 'connected', 'reconnected', 'disconnected', 'renamed', 'revoked', 'battery_low'])
+      .optional(),
+    deviceId: deviceIdSchema.optional(),
   })
   .strict();
 
@@ -43,3 +70,5 @@ export const deviceParamSchema = z
 
 export type PairDeviceBody = z.output<typeof pairDeviceBodySchema>;
 export type RenameDeviceBody = z.output<typeof renameDeviceBodySchema>;
+export type HeartbeatBody = z.output<typeof heartbeatBodySchema>;
+export type ActivityQuery = z.output<typeof activityQuerySchema>;
