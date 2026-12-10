@@ -49,6 +49,7 @@ export const heartbeatBodySchema = z
     model: z.string().trim().max(80).optional(),
     osVersion: z.string().trim().max(40).optional(),
     appVersion: z.string().trim().max(40).optional(),
+    simInfo: z.record(z.string(), z.unknown()).optional(),
   })
   .strict();
 
@@ -56,7 +57,21 @@ export const activityQuerySchema = z
   .object({
     limit: z.coerce.number().int().min(1).max(200).default(50),
     type: z
-      .enum(['registered', 'connected', 'reconnected', 'disconnected', 'renamed', 'revoked', 'battery_low'])
+      .enum([
+        'registered',
+        'connected',
+        'reconnected',
+        'disconnected',
+        'renamed',
+        'revoked',
+        'battery_low',
+        'command_queued',
+        'command_dispatched',
+        'command_completed',
+        'command_failed',
+        'command_cancelled',
+        'sim_info_updated',
+      ])
       .optional(),
     deviceId: deviceIdSchema.optional(),
   })
@@ -72,3 +87,34 @@ export type PairDeviceBody = z.output<typeof pairDeviceBodySchema>;
 export type RenameDeviceBody = z.output<typeof renameDeviceBodySchema>;
 export type HeartbeatBody = z.output<typeof heartbeatBodySchema>;
 export type ActivityQuery = z.output<typeof activityQuerySchema>;
+
+export const commandTypeSchema = z.enum([
+  'request_service_start',
+  'request_service_stop',
+  'request_connection_recovery',
+  'refresh_status',
+  'get_sim_info',
+]);
+
+export const queueCommandBodySchema = z
+  .object({
+    type: commandTypeSchema,
+    payload: z.record(z.string(), z.unknown()).optional(),
+  })
+  .strict();
+
+export const commandResultBodySchema = z
+  .object({
+    status: z.enum(['completed', 'failed']),
+    result: z.record(z.string(), z.unknown()).optional(),
+    errorMessage: z.string().trim().max(500).optional(),
+  })
+  .strict();
+
+export const commandParamSchema = z
+  .object({
+    commandId: z.string().uuid(),
+  });
+
+export type CommandBody = z.output<typeof queueCommandBodySchema>;
+export type CommandResultBody = z.output<typeof commandResultBodySchema>;

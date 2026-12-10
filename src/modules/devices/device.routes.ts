@@ -6,9 +6,12 @@ import { unauthorized } from '../../shared/errors.js';
 import { getRequestMeta } from '../../shared/request-meta.js';
 import {
   activityQuerySchema,
+  commandParamSchema,
+  commandResultBodySchema,
   deviceParamSchema,
   heartbeatBodySchema,
   pairDeviceBodySchema,
+  queueCommandBodySchema,
   renameDeviceBodySchema,
 } from './device.schemas.js';
 import type { DeviceEventBus } from './event-bus.js';
@@ -81,6 +84,54 @@ export function registerDeviceRoutes(app: FastifyInstance, deps: DeviceRoutesDep
     const { ownerId } = requireAuth(request);
     const params = deviceParamSchema.parse(request.params);
     return deps.devices.revokeDevice(ownerId, params.id, getRequestMeta(request));
+  });
+
+  // Command queue (owner-facing).
+  app.post('/api/v1/devices/:id/commands', protectedRoute(deps.authenticate, strictLimit), async (request, reply) => {
+    const { ownerId } = requireAuth(request);
+    const params = deviceParamSchema.parse(request.params);
+    const body = queueCommandBodySchema.parse(request.body);
+    const command = await deps.devices.queueCommand(ownerId, params.id, body.type, body.payload ?? {}, ownerId, getRequestMeta(request));
+    return reply.status(201).send(command);
+  });
+
+  app.get('/api/v1/devices/:id/commands', protectedRoute(deps.authenticate), async (request) => {
+    const { ownerId } = requireAuth(request);
+    const params = deviceParamSchema.parse(request.params);
+    const query = activityQuerySchema.parse(request.query ?? {});
+    const status = (request.query as { status?: string } | undefined)?.status;
+    return { commands: await deps.devices.listCommands(ownerId, { deviceId: params.id, status, limit: query.limit }) };
+  });
+
+  app.get('/api/v1/devices/:id/commands/:commandId', protectedRoute(deps.authenticate), async (request) => {
+    const { ownerId } = requireAuth(request);
+    const params = deviceParamSchema.parse(request.params);
+    const cmdParams = commandParamSchema.parse(request.params);
+    await deps.devices.getDevice(ownerId, params.id);
+    return deps.devices.getCommand(ownerId, cmdParams.commandId);
+  });
+
+  app.delete('/api/v1/devices/:id/commands/:commandId', protectedRoute(deps.authenticate, strictLimit), async (request) => {
+    const { ownerId } = requireAuth(request);
+    const params = deviceParamSchema.parse(request.params);
+    const cmdParams = commandParamSchema.parse(request.params);
+    await deps.devices.getDevice(ownerId, params.id);
+    return deps.devices.cancelCommand(ownerId, cmdParams.commandId, getRequestMeta(request));
+  });
+
+  // Command result reporting (device-facing).
+  app.post('/api/v1/devices/commands/:commandId/result', async (request) => {
+    const device = await deps.devices.authenticateDevice(readDeviceToken(request));
+    if (!device) {
+      throw unauthorized('invalid_device_token', 'Invalid or revoked device token');
+    }
+    const cmdParams = commandParamSchema.parse(request.params);
+    const body = commandResultBodySchema.parse(request.body ?? {});
+    return deps.devices.reportCommandResult(device.ownerId, device.id, cmdParams.commandId, {
+      status: body.status,
+      result: body.result,
+      errorMessage: body.errorMessage,
+    });
   });
 
   app.get('/api/v1/overview', protectedRoute(deps.authenticate), async (request) => {

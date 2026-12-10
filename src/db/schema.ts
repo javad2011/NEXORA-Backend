@@ -88,6 +88,7 @@ export const devices = pgTable(
     charging: boolean('charging'),
     networkAvailable: boolean('network_available'),
     pingMs: integer('ping_ms'),
+    simInfo: jsonb('sim_info').$type<Record<string, unknown>>().notNull().default({}),
     presence: text('presence').notNull().default('offline'),
     lastSeenAt: timestamp('last_seen_at', { withTimezone: true }),
     pairedAt: timestamp('paired_at', { withTimezone: true }).notNull().defaultNow(),
@@ -134,6 +135,33 @@ export const deviceEvents = pgTable(
   (table) => [
     index('device_events_owner_created_idx').on(table.ownerId, table.createdAt),
     index('device_events_device_created_idx').on(table.deviceId, table.createdAt),
+  ],
+);
+
+export const deviceCommands = pgTable(
+  'device_commands',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    ownerId: uuid('owner_id')
+      .notNull()
+      .references(() => owners.id, { onDelete: 'cascade' }),
+    deviceId: uuid('device_id')
+      .notNull()
+      .references(() => devices.id, { onDelete: 'cascade' }),
+    type: text('type').notNull(),
+    payload: jsonb('payload').$type<Record<string, unknown>>().notNull().default({}),
+    status: text('status').notNull().default('pending'),
+    result: jsonb('result').$type<Record<string, unknown> | null>(),
+    errorMessage: text('error_message'),
+    requestedBy: text('requested_by'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+    dispatchedAt: timestamp('dispatched_at', { withTimezone: true }),
+    completedAt: timestamp('completed_at', { withTimezone: true }),
+  },
+  (table) => [
+    index('device_commands_owner_created_idx').on(table.ownerId, table.createdAt),
+    index('device_commands_device_status_idx').on(table.deviceId, table.status),
   ],
 );
 

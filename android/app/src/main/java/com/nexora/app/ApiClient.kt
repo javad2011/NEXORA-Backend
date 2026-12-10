@@ -33,7 +33,9 @@ object ApiClient {
         return PairResult(device.getString("id"), json.getString("deviceToken"))
     }
 
-    fun heartbeat(serverUrl: String, token: String, battery: Int, charging: Boolean, network: Boolean, pingMs: Long): Boolean {
+    data class HeartbeatResult(val ok: Boolean, val pingMs: Long, val pendingCommands: org.json.JSONArray)
+
+    fun heartbeat(serverUrl: String, token: String, battery: Int, charging: Boolean, network: Boolean, pingMs: Long, simInfo: org.json.JSONObject): HeartbeatResult {
         val url = URL("$serverUrl/api/v1/devices/heartbeat")
         val conn = url.openConnection() as HttpURLConnection
         conn.requestMethod = "POST"
@@ -48,6 +50,29 @@ object ApiClient {
             .put("manufacturer", DeviceInfo.manufacturer())
             .put("model", DeviceInfo.model())
             .put("osVersion", DeviceInfo.androidVersion())
+            .put("simInfo", simInfo)
+            .toString()
+        conn.outputStream.use { it.write(body.toByteArray()) }
+        val code = conn.responseCode
+        val text = read(conn)
+        conn.disconnect()
+        if (code !in 200..299) return HeartbeatResult(false, pingMs, org.json.JSONArray())
+        val json = JSONObject(text)
+        val cmds = json.optJSONArray("pendingCommands") ?: org.json.JSONArray()
+        return HeartbeatResult(true, pingMs, cmds)
+    }
+
+    fun reportCommandResult(serverUrl: String, token: String, commandId: String, status: String, result: org.json.JSONObject?, errorMessage: String?): Boolean {
+        val url = URL("$serverUrl/api/v1/devices/commands/$commandId/result")
+        val conn = url.openConnection() as HttpURLConnection
+        conn.requestMethod = "POST"
+        conn.setRequestProperty("Content-Type", "application/json")
+        conn.setRequestProperty("x-device-token", token)
+        conn.doOutput = true
+        val body = JSONObject()
+            .put("status", status)
+            .apply { if (result != null) put("result", result) }
+            .apply { if (errorMessage != null) put("errorMessage", errorMessage) }
             .toString()
         conn.outputStream.use { it.write(body.toByteArray()) }
         val code = conn.responseCode

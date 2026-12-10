@@ -113,7 +113,7 @@ function showApp() {
   $('app-view').hidden = false;
   $('account-email').textContent = state.email ?? '';
   const route = location.hash.replace('#', '') || 'overview';
-  switchView(['overview','devices','live','logs','security'].includes(route) ? route : 'overview');
+  switchView(['overview','devices','live','logs','terminal','connection','sim','security'].includes(route) ? route : 'overview');
   startLive();
 }
 
@@ -121,7 +121,7 @@ function switchView(name) {
   for (const button of document.querySelectorAll('.tab')) {
     button.setAttribute('aria-current', button.dataset.view === name ? 'page' : 'false');
   }
-  for (const id of ['overview','devices','live','logs','security']) {
+  for (const id of ['overview','devices','live','logs','terminal','connection','sim','security']) {
     const node = $(id);
     if (node) node.hidden = name !== id;
   }
@@ -130,6 +130,9 @@ function switchView(name) {
   else if (name === 'devices') loadDevices();
   else if (name === 'live') renderLiveStatus();
   else if (name === 'logs') loadLogs();
+  else if (name === 'terminal') loadTerminal();
+  else if (name === 'connection') loadConnection();
+  else if (name === 'sim') loadSim();
   else if (name === 'security') loadSecurity();
 }
 
@@ -192,6 +195,9 @@ async function loadDevices() {
     deviceCache = data.devices;
     renderDevices();
     populateDeviceFilter();
+    populateDeviceSelect('terminal-device');
+    populateDeviceSelect('conn-device');
+    populateDeviceSelect('sim-device');
   } catch (error) {
     container.replaceChildren(el('p', { class: 'empty', text: `Could not load devices: ${error.message}` }));
   }
@@ -326,7 +332,7 @@ function wireApp() {
   }
   window.addEventListener('hashchange', () => {
     if ($('app-view').hidden) return;
-    const allowed = ['overview','devices','live','logs','security'];
+    const allowed = ['overview','devices','live','logs','terminal','connection','sim','security'];
     const route = location.hash.replace('#', '');
     switchView(allowed.includes(route) ? route : 'overview');
   });
@@ -355,6 +361,34 @@ function wireApp() {
   $('refresh-devices').addEventListener('click', loadDevices);
   $('refresh-logs').addEventListener('click', loadLogs);
   $('log-type').addEventListener('change', loadLogs);
+
+  $('refresh-terminal').addEventListener('click', loadTerminal);
+  $('terminal-device').addEventListener('change', loadTerminal);
+  $('terminal-run').addEventListener('click', async () => {
+    const deviceId = $('terminal-device').value;
+    const type = $('terminal-command').value;
+    if (!deviceId) return toast('Select a device first.', true);
+    await queueCommand(deviceId, type);
+  });
+
+  $('refresh-connection').addEventListener('click', loadConnection);
+  $('conn-device').addEventListener('change', loadConnection);
+  const bindConn = (id, type) => {
+    const btn = $(id);
+    if (!btn) return;
+    btn.addEventListener('click', async () => {
+      const deviceId = $('conn-device').value;
+      if (!deviceId) return toast('Select a device first.', true);
+      await queueCommand(deviceId, type);
+    });
+  };
+  bindConn('conn-start', 'request_service_start');
+  bindConn('conn-stop', 'request_service_stop');
+  bindConn('conn-recover', 'request_connection_recovery');
+  bindConn('conn-refresh', 'refresh_status');
+
+  $('refresh-sim').addEventListener('click', loadSim);
+  $('sim-device').addEventListener('change', loadSim);
   $('log-device').addEventListener('change', () => { state.logDeviceFilter = $('log-device').value; loadLogs(); });
 
   $('create-pairing').addEventListener('click', async (event) => {
@@ -499,6 +533,102 @@ async function loadSecurity() {
     toast(error.message, true);
   }
   await loadDevices();
+}
+
+function populateDeviceSelect(selectId) {
+  const select = $(selectId);
+  if (!select) return;
+  const current = select.value;
+  select.replaceChildren(el('option', { value: '', text: 'Select a device' }));
+  for (const device of deviceCache) select.append(el('option', { value: device.id, text: device.name }));
+  select.value = current;
+}
+
+async function loadTerminal() {
+  populateDeviceSelect('terminal-device');
+  const deviceId = $('terminal-device').value;
+  if (!deviceId) {
+    $('terminal-status').textContent = 'Select a device to view status and events.';
+    $('terminal-commands').replaceChildren();
+    $('terminal-events').replaceChildren();
+    return;
+  }
+  const device = deviceCache.find((d) => d.id === deviceId);
+  if (device) {
+    $('terminal-status').textContent = `${device.name} — ${device.online ? 'online' : 'offline'} · battery ${device.batteryLevel ?? '—'}% · ${device.networkAvailable === null ? '—' : (device.networkAvailable ? 'network available' : 'no network')} · ping ${device.pingMs ?? '—'} ms`;
+  }
+  try {
+    const [commands, events] = await Promise.all([
+      apiCall(`/devices/${deviceId}/commands?limit=50`),
+      apiCall(`/devices/${deviceId}/events?limit=50`),
+    ]);
+    const cmdList = $('terminal-commands');
+    cmdList.replaceChildren();
+    if (commands.commands.length === 0) cmdList.append(el('li', { class: 'muted', text: 'No commands yet.' }));
+    else for (const c of commands.commands) cmdList.append(el('li', {}, el('b', { text: fmt(c.createdAt) + ' ' }), el('span', { text: `[${c.type}] ${c.status}${c.errorMessage ? ' — ' + c.errorMessage : ''}${c.result ? ' ' + JSON.stringify(c.result) : ''}` })));
+    const evList = $('terminal-events');
+    evList.replaceChildren();
+    if (events.events.length === 0) evList.append(el('li', { class: 'muted', text: 'No events.' }));
+    else for (const e of events.events) evList.append(eventRow(e));
+  } catch (error) { toast(error.message, true); }
+}
+
+async function loadConnection() {
+  populateDeviceSelect('conn-device');
+  const deviceId = $('conn-device').value;
+  if (!deviceId) {
+    $('conn-status').textContent = 'Select a device.';
+    $('conn-pending').replaceChildren();
+    $('conn-results').replaceChildren();
+    return;
+  }
+  const device = deviceCache.find((d) => d.id === deviceId);
+  if (device) {
+    $('conn-status').textContent = `${device.name} — ${device.online ? 'online' : 'offline'} · last heartbeat ${fmt(device.lastSeenAt)}`;
+  }
+  try {
+    const data = await apiCall(`/devices/${deviceId}/commands?limit=50`);
+    const pending = data.commands.filter((c) => c.status === 'pending' || c.status === 'dispatched');
+    const done = data.commands.filter((c) => c.status === 'completed' || c.status === 'failed' || c.status === 'cancelled');
+    const pList = $('conn-pending');
+    pList.replaceChildren();
+    if (pending.length === 0) pList.append(el('li', { class: 'muted', text: 'No pending commands.' }));
+    else for (const c of pending) pList.append(el('li', {}, el('b', { text: fmt(c.createdAt) + ' ' }), el('span', { text: `[${c.type}] ${c.status}` })));
+    const rList = $('conn-results');
+    rList.replaceChildren();
+    if (done.length === 0) rList.append(el('li', { class: 'muted', text: 'No results yet.' }));
+    else for (const c of done.slice(0, 20)) rList.append(el('li', {}, el('b', { text: fmt(c.completedAt || c.createdAt) + ' ' }), el('span', { text: `[${c.type}] ${c.status}${c.errorMessage ? ' — ' + c.errorMessage : ''}` })));
+  } catch (error) { toast(error.message, true); }
+}
+
+async function queueCommand(deviceId, type) {
+  try {
+    await apiCall(`/devices/${deviceId}/commands`, { method: 'POST', body: { type } });
+    toast('Command queued.');
+    await loadDevices();
+    await loadTerminal();
+    await loadConnection();
+  } catch (error) { toast(error.message, true); }
+}
+
+async function loadSim() {
+  populateDeviceSelect('sim-device');
+  const deviceId = $('sim-device').value;
+  const container = $('sim-info');
+  if (!deviceId) { container.replaceChildren(); return; }
+  const device = deviceCache.find((d) => d.id === deviceId);
+  container.replaceChildren();
+  if (!device) return;
+  const info = device.simInfo || {};
+  const slots = Array.isArray(info.slots) ? info.slots : [];
+  if (slots.length === 0) {
+    container.append(el('li', { class: 'muted', text: 'No SIM information reported yet. Request "Get SIM info" from the device.' }));
+  } else {
+    for (const slot of slots) {
+      container.append(el('li', {}, el('b', { text: `Slot ${slot.slot ?? '?'}: ` }), el('span', { text: `${slot.available ? 'available' : 'not available'} · carrier ${slot.carrier || '—'} · ${slot.registered ? 'registered' : 'not registered'} · signal ${slot.signal ?? '—'}` })));
+    }
+  }
+  // allow requesting sim info
 }
 
 async function boot() {

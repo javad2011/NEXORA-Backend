@@ -1,7 +1,7 @@
 import { and, desc, eq, gt, isNull, lt } from 'drizzle-orm';
 import type { Env } from '../../config/env.js';
 import type { Database } from '../../db/client.js';
-import { deviceEvents, devicePairings, devices } from '../../db/schema.js';
+import { deviceCommands, deviceEvents, devicePairings, devices } from '../../db/schema.js';
 import { generatePairingCode, hashPairingCode } from '../../security/pairing.js';
 import { randomToken, sha256Hex } from '../../security/tokens.js';
 import { badRequest, conflict, notFound, unauthorized } from '../../shared/errors.js';
@@ -39,11 +39,30 @@ export interface PublicDevice {
   charging: boolean | null;
   networkAvailable: boolean | null;
   pingMs: number | null;
+  simInfo: Record<string, unknown>;
   lastSeenAt: string | null;
   pairedAt: string;
   revokedAt: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface PublicCommand {
+  id: string;
+  deviceId: string;
+  type: string;
+  payload: Record<string, unknown>;
+  status: string;
+  result: Record<string, unknown> | null;
+  errorMessage: string | null;
+  createdAt: string;
+  updatedAt: string;
+  dispatchedAt: string | null;
+  completedAt: string | null;
+}
+
+export interface HeartbeatResult extends PublicDevice {
+  pendingCommands: PublicCommand[];
 }
 
 export interface Overview {
@@ -75,11 +94,28 @@ export function createDeviceService(deps: DeviceServiceDeps) {
       charging: row.charging,
       networkAvailable: row.networkAvailable,
       pingMs: row.pingMs,
+      simInfo: (row.simInfo as Record<string, unknown>) ?? {},
       lastSeenAt: row.lastSeenAt?.toISOString() ?? null,
       pairedAt: row.pairedAt.toISOString(),
       revokedAt: row.revokedAt?.toISOString() ?? null,
       createdAt: row.createdAt.toISOString(),
       updatedAt: row.updatedAt.toISOString(),
+    };
+  }
+
+  function toPublicCommand(row: typeof deviceCommands.$inferSelect): PublicCommand {
+    return {
+      id: row.id,
+      deviceId: row.deviceId,
+      type: row.type,
+      payload: row.payload ?? {},
+      status: row.status,
+      result: row.result ?? null,
+      errorMessage: row.errorMessage,
+      createdAt: row.createdAt.toISOString(),
+      updatedAt: row.updatedAt.toISOString(),
+      dispatchedAt: row.dispatchedAt?.toISOString() ?? null,
+      completedAt: row.completedAt?.toISOString() ?? null,
     };
   }
 
@@ -327,7 +363,7 @@ export function createDeviceService(deps: DeviceServiceDeps) {
     return row ?? null;
   }
 
-  async function heartbeat(ownerId: string, deviceId: string, input: HeartbeatBody): Promise<PublicDevice> {
+  async function heartbeat(ownerId: string, deviceId: string, input: HeartbeatBody): Promise<HeartbeatResult> {
     const before = (
       await db.select().from(devices).where(and(eq(devices.ownerId, ownerId), eq(devices.id, deviceId), eq(devices.status, 'active'))).limit(1)
     )[0];
@@ -349,6 +385,9 @@ export function createDeviceService(deps: DeviceServiceDeps) {
     if (input.model !== undefined) changes.model = input.model;
     if (input.osVersion !== undefined) changes.osVersion = input.osVersion;
     if (input.appVersion !== undefined) changes.appVersion = input.appVersion;
+    if (input.simInfo !== undefined) {
+      changes.simInfo = input.simInfo as Record<string, unknown>;
+    }
 
     const updated = await db.update(devices).set(changes).where(eq(devices.id, before.id)).returning();
     const row = updated[0] as DeviceRow;
@@ -373,7 +412,33 @@ export function createDeviceService(deps: DeviceServiceDeps) {
       });
     }
 
-    return toPublicDevice(row);
+    if (input.simInfo !== undefined) {
+      await recordEvent(ownerId, row, 'sim_info_updated', 'SIM information updated', {
+        simInfo: input.simInfo,
+      });
+    }
+
+    // Dispatch pending commands to the device via the heartbeat response.
+    const pendingRows = await db
+      .select()
+      .from(deviceCommands)
+      .where(and(eq(deviceCommands.ownerId, ownerId), eq(deviceCommands.deviceId, row.id), eq(deviceCommands.status, 'pending')))
+      .orderBy(deviceCommands.createdAt);
+    const pendingCommands: PublicCommand[] = [];
+    for (const cmdRow of pendingRows) {
+      await db
+        .update(deviceCommands)
+        .set({ status: 'dispatched', dispatchedAt: now, updatedAt: now })
+        .where(eq(deviceCommands.id, cmdRow.id));
+      pendingCommands.push(toPublicCommand({ ...cmdRow, status: 'dispatched', dispatchedAt: now, updatedAt: now }));
+      await recordEvent(ownerId, row, 'command_dispatched', `Command dispatched: ${cmdRow.type}`, {
+        commandId: cmdRow.id,
+        type: cmdRow.type,
+      });
+    }
+
+    const device = toPublicDevice(row);
+    return { ...device, pendingCommands };
   }
 
   async function listActivity(
@@ -452,6 +517,180 @@ export function createDeviceService(deps: DeviceServiceDeps) {
     return rows.length;
   }
 
+  const ALLOWED_COMMAND_TYPES = new Set([
+    'request_service_start',
+    'request_service_stop',
+    'request_connection_recovery',
+    'refresh_status',
+    'get_sim_info',
+  ]);
+
+  async function queueCommand(
+    ownerId: string,
+    deviceId: string,
+    type: string,
+    payload: Record<string, unknown> = {},
+    requestedBy: string | null = null,
+    meta?: RequestMeta,
+  ): Promise<PublicCommand> {
+    if (!ALLOWED_COMMAND_TYPES.has(type)) {
+      throw badRequest('invalid_command_type', 'Command type is not allowed');
+    }
+    const device = (
+      await db.select().from(devices).where(and(eq(devices.ownerId, ownerId), eq(devices.id, deviceId))).limit(1)
+    )[0];
+    if (!device) {
+      throw notFound('Device not found');
+    }
+    if (device.status !== 'active') {
+      throw conflict('device_revoked', 'Commands cannot be queued for a revoked device');
+    }
+    const inserted = await db
+      .insert(deviceCommands)
+      .values({
+        ownerId,
+        deviceId,
+        type,
+        payload,
+        status: 'pending',
+        requestedBy,
+      })
+      .returning();
+    const row = inserted[0] as typeof deviceCommands.$inferSelect;
+    await audit.record({
+      action: 'device.command_queued',
+      ownerId,
+      ipAddress: meta?.ipAddress ?? null,
+      userAgent: meta?.userAgent ?? null,
+      metadata: { deviceId, commandId: row.id, type },
+    });
+    await recordEvent(ownerId, device, 'command_queued', `Command queued: ${type}`, {
+      commandId: row.id,
+      type,
+      payload,
+    });
+    return toPublicCommand(row);
+  }
+
+  async function listCommands(
+    ownerId: string,
+    filters: { deviceId?: string; status?: string; limit: number },
+  ): Promise<PublicCommand[]> {
+    const conditions = [eq(deviceCommands.ownerId, ownerId)];
+    if (filters.deviceId !== undefined) conditions.push(eq(deviceCommands.deviceId, filters.deviceId));
+    if (filters.status !== undefined) conditions.push(eq(deviceCommands.status, filters.status));
+    const rows = await db
+      .select()
+      .from(deviceCommands)
+      .where(and(...conditions))
+      .orderBy(desc(deviceCommands.createdAt), desc(deviceCommands.id))
+      .limit(filters.limit);
+    return rows.map((row) => toPublicCommand(row as typeof deviceCommands.$inferSelect));
+  }
+
+  async function getCommand(ownerId: string, commandId: string): Promise<PublicCommand> {
+    const row = (
+      await db.select().from(deviceCommands).where(and(eq(deviceCommands.ownerId, ownerId), eq(deviceCommands.id, commandId))).limit(1)
+    )[0] as typeof deviceCommands.$inferSelect | undefined;
+    if (!row) {
+      throw notFound('Command not found');
+    }
+    return toPublicCommand(row);
+  }
+
+  async function cancelCommand(ownerId: string, commandId: string, meta?: RequestMeta): Promise<PublicCommand> {
+    const existing = (
+      await db.select().from(deviceCommands).where(and(eq(deviceCommands.ownerId, ownerId), eq(deviceCommands.id, commandId))).limit(1)
+    )[0] as typeof deviceCommands.$inferSelect | undefined;
+    if (!existing) {
+      throw notFound('Command not found');
+    }
+    if (existing.status === 'completed' || existing.status === 'failed' || existing.status === 'cancelled') {
+      throw conflict('command_finished', 'This command has already finished');
+    }
+    const updated = await db
+      .update(deviceCommands)
+      .set({ status: 'cancelled', updatedAt: new Date(), completedAt: new Date() })
+      .where(and(eq(deviceCommands.ownerId, ownerId), eq(deviceCommands.id, commandId)))
+      .returning();
+    const row = updated[0] as typeof deviceCommands.$inferSelect;
+    const device = (
+      await db.select().from(devices).where(eq(devices.id, existing.deviceId)).limit(1)
+    )[0];
+    if (device) {
+      await audit.record({
+        action: 'device.command_cancelled',
+        ownerId,
+        ipAddress: meta?.ipAddress ?? null,
+        userAgent: meta?.userAgent ?? null,
+        metadata: { deviceId: existing.deviceId, commandId, type: existing.type },
+      });
+      await recordEvent(ownerId, device, 'command_cancelled', `Command cancelled: ${existing.type}`, {
+        commandId,
+        type: existing.type,
+      });
+    }
+    return toPublicCommand(row);
+  }
+
+  async function reportCommandResult(
+    ownerId: string,
+    deviceId: string,
+    commandId: string,
+    input: { status: 'completed' | 'failed'; result?: Record<string, unknown>; errorMessage?: string },
+  ): Promise<PublicCommand> {
+    const existing = (
+      await db
+        .select()
+        .from(deviceCommands)
+        .where(
+          and(
+            eq(deviceCommands.ownerId, ownerId),
+            eq(deviceCommands.deviceId, deviceId),
+            eq(deviceCommands.id, commandId),
+          ),
+        )
+        .limit(1)
+    )[0] as typeof deviceCommands.$inferSelect | undefined;
+    if (!existing) {
+      throw notFound('Command not found');
+    }
+    if (existing.status === 'completed' || existing.status === 'failed' || existing.status === 'cancelled') {
+      throw conflict('command_finished', 'This command has already finished');
+    }
+    const now = new Date();
+    const updated = await db
+      .update(deviceCommands)
+      .set({
+        status: input.status,
+        result: input.result ?? null,
+        errorMessage: input.errorMessage ?? null,
+        updatedAt: now,
+        completedAt: now,
+      })
+      .where(eq(deviceCommands.id, commandId))
+      .returning();
+    const row = updated[0] as typeof deviceCommands.$inferSelect;
+    const device = (
+      await db.select().from(devices).where(eq(devices.id, deviceId)).limit(1)
+    )[0];
+    if (device) {
+      await audit.record({
+        action: input.status === 'completed' ? 'device.command_completed' : 'device.command_failed',
+        ownerId,
+        metadata: { deviceId, commandId, type: existing.type, status: input.status },
+      });
+      await recordEvent(
+        ownerId,
+        device,
+        input.status === 'completed' ? 'command_completed' : 'command_failed',
+        input.status === 'completed' ? `Command completed: ${existing.type}` : `Command failed: ${existing.type}`,
+        { commandId, type: existing.type, result: input.result ?? null, errorMessage: input.errorMessage ?? null },
+      );
+    }
+    return toPublicCommand(row);
+  }
+
   return {
     createPairing,
     pairDevice,
@@ -465,5 +704,10 @@ export function createDeviceService(deps: DeviceServiceDeps) {
     deviceActivity,
     overview,
     sweepPresence,
+    queueCommand,
+    listCommands,
+    getCommand,
+    cancelCommand,
+    reportCommandResult,
   };
 }
