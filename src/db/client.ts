@@ -12,12 +12,37 @@ export interface DatabaseHandle {
 }
 
 export function buildSslOption(env: DatabaseEnv): pg.ClientConfig['ssl'] {
-  return env.DATABASE_SSL ? { rejectUnauthorized: env.DATABASE_SSL_REJECT_UNAUTHORIZED } : undefined;
+  if (!env.DATABASE_SSL) {
+    return undefined;
+  }
+  const ssl: { rejectUnauthorized: boolean; ca?: string } = {
+    rejectUnauthorized: env.DATABASE_SSL_REJECT_UNAUTHORIZED,
+  };
+  if (env.DATABASE_SSL_CA !== undefined) {
+    ssl.ca = env.DATABASE_SSL_CA;
+  }
+  return ssl;
+}
+
+/**
+ * node-postgres lets `sslmode` in the connection string replace the explicit `ssl` object.
+ * Remove those parameters so DATABASE_SSL_* stays the single source of truth when TLS is on.
+ */
+export function resolveConnectionString(env: DatabaseEnv): string {
+  if (!env.DATABASE_SSL) {
+    return env.DATABASE_URL;
+  }
+  const url = new URL(env.DATABASE_URL);
+  url.searchParams.delete('sslmode');
+  url.searchParams.delete('sslrootcert');
+  url.searchParams.delete('sslcert');
+  url.searchParams.delete('sslkey');
+  return url.toString();
 }
 
 export function createDatabase(env: DatabaseEnv): DatabaseHandle {
   const pool = new pg.Pool({
-    connectionString: env.DATABASE_URL,
+    connectionString: resolveConnectionString(env),
     max: env.DATABASE_POOL_MAX,
     ssl: buildSslOption(env),
   });

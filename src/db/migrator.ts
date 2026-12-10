@@ -2,7 +2,7 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import pg from 'pg';
 import type { DatabaseEnv } from '../config/env.js';
-import { buildSslOption } from './client.js';
+import { buildSslOption, resolveConnectionString } from './client.js';
 import { resolveMigrationsDir } from './schema-check.js';
 
 export const MIGRATION_LOCK_KEY = '7261948301';
@@ -34,7 +34,7 @@ async function acquireLock(client: pg.Client, timeoutSeconds: number): Promise<v
 export async function runMigrations(env: DatabaseEnv, log: (message: string) => void = () => undefined): Promise<void> {
   const migrationsDir = resolveMigrationsDir(env);
   const client = new pg.Client({
-    connectionString: env.DATABASE_URL,
+    connectionString: resolveConnectionString(env),
     ssl: buildSslOption(env),
   });
   await client.connect();

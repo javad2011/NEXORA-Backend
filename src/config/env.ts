@@ -5,6 +5,21 @@ const booleanString = z
   .default('false')
   .transform((value) => value === 'true');
 
+const certificatePem = z.string().transform((value, ctx) => {
+  const trimmed = value.trim();
+  const pem = trimmed.includes('-----BEGIN CERTIFICATE-----')
+    ? trimmed
+    : Buffer.from(trimmed, 'base64').toString('utf8').trim();
+  if (!pem.startsWith('-----BEGIN CERTIFICATE-----') || !pem.includes('-----END CERTIFICATE-----')) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: 'must be a PEM certificate or its standard base64 encoding',
+    });
+    return z.NEVER;
+  }
+  return pem;
+});
+
 const databaseShape = {
   DATABASE_URL: z
     .string()
@@ -15,6 +30,13 @@ const databaseShape = {
     .enum(['true', 'false'])
     .default('true')
     .transform((value) => value === 'true'),
+  // Trusted CA for providers whose server certificate is not in the public roots.
+  // Accepts PEM text or its standard base64 encoding (easier to store as one env var).
+  DATABASE_SSL_CA: certificatePem.optional(),
+  // Explicit, per-environment opt-in for providers that require TLS with a self-signed
+  // certificate and publish no CA (for example Render internal connections).
+  // Without this flag the app refuses to start, so TLS is never silently unverified.
+  DATABASE_SSL_ALLOW_UNVERIFIED: booleanString,
   DATABASE_POOL_MAX: z.coerce.number().int().min(1).max(100).default(10),
   MIGRATIONS_DIR: z.string().min(1).default('drizzle'),
   MIGRATION_LOCK_TIMEOUT_SECONDS: z.coerce.number().int().min(1).max(3600).default(60),
@@ -46,7 +68,27 @@ const allowedOrigins = z
     'must be a comma-separated list of explicit http(s) origins without paths; wildcards are not allowed',
   );
 
-export const databaseEnvSchema = z.object(databaseShape);
+export function assertSslConfig(value: {
+  DATABASE_SSL: boolean;
+  DATABASE_SSL_REJECT_UNAUTHORIZED: boolean;
+  DATABASE_SSL_ALLOW_UNVERIFIED: boolean;
+}): string | null {
+  if (value.DATABASE_SSL && !value.DATABASE_SSL_REJECT_UNAUTHORIZED && !value.DATABASE_SSL_ALLOW_UNVERIFIED) {
+    return 'DATABASE_SSL_REJECT_UNAUTHORIZED=false requires DATABASE_SSL_ALLOW_UNVERIFIED=true. Set DATABASE_SSL_CA instead when a trusted CA certificate is available.';
+  }
+  return null;
+}
+
+export const databaseEnvSchema = z.object(databaseShape).superRefine((value, ctx) => {
+  const issue = assertSslConfig(value);
+  if (issue !== null) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['DATABASE_SSL_ALLOW_UNVERIFIED'],
+      message: issue,
+    });
+  }
+});
 
 export const envSchema = z
   .object({
@@ -78,6 +120,14 @@ export const envSchema = z
     ARGON2_PARALLELISM: z.coerce.number().int().min(1).max(16).default(1),
   })
   .superRefine((value, ctx) => {
+    const sslIssue = assertSslConfig(value);
+    if (sslIssue !== null) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['DATABASE_SSL_ALLOW_UNVERIFIED'],
+        message: sslIssue,
+      });
+    }
     if (value.NODE_ENV === 'production' && value.ARGON2_MEMORY_KIB < 19_456) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,

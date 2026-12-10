@@ -116,7 +116,9 @@ Docker Compose validates the whole file, so `POSTGRES_PASSWORD` must be set in `
 | `POSTGRES_PASSWORD` | Docker only | none | Password for the Compose database. Not read by the application. |
 | `DATABASE_URL` | yes | none | PostgreSQL connection string (`postgres://` or `postgresql://`). Contains credentials: keep it secret. |
 | `DATABASE_SSL` | no | `false` | Enable TLS to the database. Use `true` for managed databases. |
-| `DATABASE_SSL_REJECT_UNAUTHORIZED` | no | `true` | Verify the database certificate. Only set `false` if your provider requires it and you accept the risk. |
+| `DATABASE_SSL_REJECT_UNAUTHORIZED` | no | `true` | Verify the database certificate. Keep `true` when a trusted CA is available. |
+| `DATABASE_SSL_CA` | no | unset | Trusted CA certificate as PEM text or base64 of the PEM. Use it instead of turning verification off. |
+| `DATABASE_SSL_ALLOW_UNVERIFIED` | no | `false` | Explicit opt-in that allows `DATABASE_SSL_REJECT_UNAUTHORIZED=false`. The app refuses to start without it, so TLS is never unverified by accident. Render internal connections need both flags set. |
 | `DATABASE_POOL_MAX` | no | `10` | Maximum pooled connections. |
 | `MIGRATIONS_DIR` | no | `drizzle` | Migration folder, relative to the working directory. |
 | `MIGRATION_LOCK_TIMEOUT_SECONDS` | no | `60` | How long the migration runner waits for the advisory lock before failing. |
