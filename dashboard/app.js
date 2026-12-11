@@ -1173,8 +1173,8 @@ function applyTerminalSseEvent(event) {
   }
 
   // The runId is in metadata for terminal events.
-  const metadata = (event.metadata as Record<string, unknown>) || {};
-  const runId = (metadata.runId as string) || '';
+  const metadata = (event.metadata || {});
+  const runId = (metadata.runId || '') + '';
   if (!runId) return;
 
   // For completion events, always fetch the latest run from the server so the
