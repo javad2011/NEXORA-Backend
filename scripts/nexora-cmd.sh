@@ -4,6 +4,7 @@
 # Requires: jq, curl (and optionally websocat for WebSocket mode)
 
 set -euo pipefail
+umask 077
 
 # --- Configuration ---
 NEXORA_DIR="${HOME}/.nexora"
@@ -18,6 +19,8 @@ fi
 if [ -z "$BACKEND_URL" ]; then
   BACKEND_URL="https://nexora-backend-gc8v.onrender.com"
 fi
+# Drop a trailing slash so endpoint paths do not contain a double slash.
+BACKEND_URL="${BACKEND_URL%/}"
 
 # Convert https to wss for WebSocket
 WS_URL="${BACKEND_URL/https:/wss:}"
@@ -86,6 +89,13 @@ chmod 600 "$TOKEN_FILE" 2>/dev/null || true
 
 TOKEN="$(cat "$TOKEN_FILE" | tr -d '[:space:]')"
 
+# A device token is 32 bytes encoded as base64url = 43 characters (no padding).
+# A shorter value is usually a truncated copy; fail early without exposing it.
+if [ "${#TOKEN}" -ne 43 ]; then
+  echo "Error: device token has ${#TOKEN} characters; expected 43. Re-pair this device to obtain a full token."
+  exit 1
+fi
+
 # Generate a request ID
 REQUEST_ID="req-$(date +%s)-$$"
 
@@ -115,6 +125,7 @@ run_websocket() {
   local input_file out_file
   input_file=$(mktemp)
   out_file=$(mktemp)
+  chmod 600 "$input_file" "$out_file"
   # Secure handshake: token is sent in the first message, never in the URL.
   printf '%s\n' "{\"type\":\"auth\",\"token\":\"${TOKEN}\"}" > "$input_file"
   printf '%s\n' "$cmd_json" >> "$input_file"
