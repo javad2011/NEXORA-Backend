@@ -10,11 +10,15 @@ const state = {
   tokenExpiresAt: null,
   pairingCode: null,
   sse: null,
+  sseReconnectTimer: null,
+  sseReconnectAttempts: 0,
   activeView: 'overview',
   pollTimer: null,
   term: null,
   terminalMode: 'xterm',
 };
+
+const terminalRunCache = new Map();
 
 const $ = (id) => document.getElementById(id);
 const warnMissing = (id) => { console.warn(`NEXORA: missing element #${id}`); };
@@ -141,7 +145,7 @@ function switchView(name) {
   window.scrollTo({ top: 0, behavior: 'smooth' });
   if (name === 'overview') loadOverview();
   else if (name === 'devices') { loadDevices().then(() => { loadControl(); loadSms(); }); }
-  else if (name === 'terminal') loadTerminal();
+  else if (name === 'terminal') { loadTerminal(); updateTerminalConnectionIndicator(); }
   else if (name === 'live') renderLiveStatus();
   else if (name === 'settings') loadLogs();
   else if (name === 'connection') loadConnection();
@@ -184,9 +188,13 @@ function eventRow(event) {
   return item;
 }
 
+function statusPillLabel(status) {
+  return status === 'dispatched' ? 'delivered' : status;
+}
+
 function statusPill(status) {
   const tone = status === 'completed' ? 'ok' : status === 'failed' || status === 'cancelled' ? 'bad' : 'warn';
-  const label = status === 'dispatched' ? 'delivered' : status;
+  const label = statusPillLabel(status);
   return el('span', { class: `pill ${tone}`, text: label });
 }
 
@@ -469,14 +477,19 @@ async function loadTerminal(quiet = false) {
     ]);
     const list = $('terminal-commands');
     list.replaceChildren();
+    // Keep a local cache so SSE events can update runs without extra API calls.
+    for (const run of runs.runs) {
+      if (run.id) terminalRunCache.set(run.id, run);
+    }
     if (runs.runs.length === 0) {
       list.append(el('li', { class: 'muted', text: 'No terminal commands yet.' }));
     } else {
+      list.replaceChildren();
       for (const run of runs.runs) {
-        const row = el('li', { class: 'terminal-history' },
+        const row = el('li', { class: 'terminal-history', 'data-run-id': run.id },
           el('b', { text: run.command }),
           el('span', { class: 'muted small', text: ` ${fmt(run.createdAt)} ` }),
-          statusPill(run.status),
+          el('span', { class: 'status-pill', text: statusPillLabel(run.status) }),
           run.exitCode === null || run.exitCode === undefined ? '' : el('span', { class: 'muted small', text: ` exit ${run.exitCode}` }),
         );
         row.addEventListener('click', () => {
@@ -591,25 +604,57 @@ function showRun(run, pinned = false) {
   }
   if (!pinned && terminalSelectedRunId) return;
   terminalSelectedRunId = pinned ? run.id : null;
-  const timestamp = new Date().toLocaleTimeString();
+  // Keep a local cache so SSE events can update this run without another API call.
+  if (run.id) terminalRunCache.set(run.id, run);
+  const completedAt = run.completedAt ? new Date(run.completedAt).toLocaleTimeString() : null;
   const lines = [];
-  lines.push(`$ ${run.command}`);
+  lines.push(elTerminalPrompt(run.command));
   lines.push(`status: ${run.status}${run.exitCode === null || run.exitCode === undefined ? '' : ` · exit code ${run.exitCode}`}`);
   if (run.destination) lines.push(`destination: ${run.destination}`);
   if (run.progressPercent !== null && run.progressPercent !== undefined) lines.push(`progress: ${run.progressPercent}%`);
   if (run.bytesDownloaded !== null && run.bytesDownloaded !== undefined) lines.push(`downloaded: ${run.bytesDownloaded}${run.bytesTotal ? ' / ' + run.bytesTotal : ''} bytes`);
-  if (run.stdout) lines.push(run.stdout);
-  if (run.stderr) lines.push(run.stderr);
-  if (run.errorMessage) lines.push(run.errorMessage);
-  if (!run.stdout && !run.stderr && !run.errorMessage) lines.push('Waiting for the phone and Termux to return output…');
-  lines.push(`${timestamp} · round-trip: --ms`);
+  if (run.stdout) lines.push(elStdout(run.stdout));
+  if (run.stderr) lines.push(elStderr(run.stderr));
+  if (run.errorMessage && run.status !== 'completed') lines.push(elError(run.errorMessage));
+  if (!run.stdout && !run.stderr && !run.errorMessage && run.status !== 'completed' && run.status !== 'failed') lines.push(waitingMessage());
+  if (completedAt) lines.push(`completed at ${completedAt}`);
+  if (run.startedAt) {
+    const started = new Date(run.startedAt).getTime();
+    const finished = run.completedAt ? new Date(run.completedAt).getTime() : Date.now();
+    const wall = Math.round((finished - started) / 1000);
+    if (wall >= 0) lines.push(`execution time: ${wall}s`);
+  }
   const text = lines.join('\n');
   if (state.terminalMode === 'xterm' && state.term) {
     state.term.write(text + '\n');
+    scrollTerminalToBottom();
   } else {
     const fallback = $('terminal-output');
-    if (fallback) fallback.textContent = text;
+    if (fallback) {
+      fallback.textContent = text;
+      fallback.scrollIntoView({ block: 'end' });
+    }
   }
+}
+
+function elTerminalPrompt(command) {
+  return `$ ${command}`;
+}
+
+function elStdout(text) {
+  return text;
+}
+
+function elStderr(text) {
+  return text;
+}
+
+function elError(text) {
+  return text;
+}
+
+function waitingMessage() {
+  return 'Waiting for the phone and Termux to return output…';
 }
 
 async function runTerminal() {
@@ -975,29 +1020,70 @@ function renderLiveStatus() {
   status.className = `pill ${state.sse ? 'ok' : 'warn'}`;
   const updated = $('live-updated');
   if (updated) updated.textContent = state.sse ? `Last update: ${new Date().toLocaleTimeString()}` : 'Live stream is down. The dashboard falls back to polling every 5 seconds.';
+  updateTerminalConnectionIndicator();
+}
+
+function updateTerminalConnectionIndicator() {
+  const pill = $('terminal-connection');
+  const name = $('terminal-connection-name');
+  const device = selectedDevice('terminal-device');
+  if (!pill) return;
+  if (!state.sse) {
+    pill.textContent = 'OFFLINE';
+    pill.className = 'connection-pill offline';
+  } else if (state.sseReconnectTimer) {
+    pill.textContent = 'RECONNECTING';
+    pill.className = 'connection-pill reconnecting';
+  } else {
+    pill.textContent = 'LIVE';
+    pill.className = 'connection-pill live';
+  }
+  if (name) name.textContent = device ? `${device.name} · ${device.online ? 'online' : 'offline'}` : '';
 }
 
 function startLive() {
-  if (state.sse) return;
+  if (state.sse && state.sseController) return;
+  if (state.sse && !state.sseController) {
+    // Stream object was closed; start a fresh connection.
+    state.sse = false;
+  }
+  connectLive();
+}
+
+function connectLive() {
+  if (state.sseController) {
+    try { state.sseController.abort(); } catch { /* ignore */ }
+  }
+  state.sseReconnectAttempts = 0;
   const controller = new AbortController();
   state.sseController = controller;
+  state.sse = false;
   fetch('/api/v1/stream', {
     headers: { authorization: `Bearer ${state.accessToken}` },
     signal: controller.signal,
-  }).then(async (response) => {
-    if (!response.ok || !response.body) throw new Error('stream failed');
-    state.sse = true;
-    renderLiveStatus();
-    const reader = response.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = '';
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
+  }).then(handleLiveResponse).catch(handleLiveFailure);
+}
+
+function handleLiveResponse(response) {
+  if (!response.ok || !response.body) {
+    handleLiveFailure(new Error('stream failed'));
+    return;
+  }
+  state.sse = true;
+  state.sseReconnectAttempts = 0;
+  renderLiveStatus();
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  readLoop();
+  function readLoop() {
+    reader.read().then((result) => {
+      if (result.done) { handleLiveFailure(new Error('stream closed')); return; }
+      buffer += decoder.decode(result.value, { stream: true });
       const chunks = buffer.split('\n\n');
       buffer = chunks.pop();
       for (const chunk of chunks) {
+        if (!chunk.trim()) continue;
         const lines = chunk.split('\n');
         let eventName = 'message';
         let data = '';
@@ -1008,37 +1094,157 @@ function startLive() {
         if (eventName === 'device-event' && data) {
           try {
             const event = JSON.parse(data);
-            if (event.type === 'state' && event.metadata && event.metadata.device) {
-              const device = event.metadata.device;
-              const index = deviceCache.findIndex((item) => item.id === device.id);
-              if (index >= 0) deviceCache[index] = device;
-              else deviceCache.push(device);
-              if (state.activeView === 'devices') loadControl(true);
-              if (state.activeView === 'connection') {
-                renderServiceState(deviceCache.find((item) => item.id === selectedDevice('conn-device')?.id) ?? null);
-                loadConnection(true);
-              }
-              if (state.activeView === 'sms') loadSms(true);
-              if (state.activeView === 'terminal') loadTerminal(true);
-              if (state.activeView === 'overview') loadOverview();
-            } else {
-              prependLive(event);
-              if (state.activeView === 'overview') loadOverview();
-            }
-          } catch { /* ignore */ }
+            handleDeviceEvent(event);
+          } catch { /* ignore malformed events */ }
         }
       }
-    }
-  }).catch(() => {
-    state.sse = false;
-    renderLiveStatus();
-  });
+      readLoop();
+    }).catch(() => { handleLiveFailure(new Error('read failed')); });
+  }
+  readLoop();
+}
+
+function handleLiveFailure() {
+  state.sse = false;
+  state.sseController = null;
+  renderLiveStatus();
+  // Reconnect with exponential backoff, up to 30 seconds.
+  if (state.accessToken) {
+    const delay = Math.min(30_000, 1000 + (state.sseReconnectAttempts * 2_000));
+    state.sseReconnectAttempts += 1;
+    if (state.sseReconnectTimer) clearTimeout(state.sseReconnectTimer);
+    state.sseReconnectTimer = setTimeout(connectLive, delay);
+  }
 }
 
 function stopLive() {
-  if (state.sseController) state.sseController.abort();
+  if (state.sseReconnectTimer) { clearTimeout(state.sseReconnectTimer); state.sseReconnectTimer = null; }
+  if (state.sseController) { try { state.sseController.abort(); } catch { /* ignore */ } }
   state.sseController = null;
   state.sse = false;
+  state.sseReconnectAttempts = 0;
+}
+
+function handleDeviceEvent(event) {
+  if (event.type === 'state' && event.metadata && event.metadata.device) {
+    const device = event.metadata.device;
+    const index = deviceCache.findIndex((item) => item.id === device.id);
+    if (index >= 0) deviceCache[index] = device;
+    else deviceCache.push(device);
+    if (state.activeView === 'devices') loadControl(true);
+    if (state.activeView === 'connection') {
+      renderServiceState(deviceCache.find((item) => item.id === selectedDevice('conn-device')?.id) ?? null);
+      loadConnection(true);
+    }
+    if (state.activeView === 'sms') loadSms(true);
+    if (state.activeView === 'terminal') {
+      updateTerminalDeviceStatus(device);
+      applyTerminalSseEvent(event);
+    }
+    if (state.activeView === 'overview') loadOverview();
+  } else {
+    prependLive(event);
+    if (state.activeView === 'overview') loadOverview();
+  }
+  // Terminal-specific real-time updates from the SSE stream.
+  if (state.activeView === 'terminal') {
+    applyTerminalSseEvent(event);
+  }
+}
+
+function updateTerminalDeviceStatus(device) {
+  if (!device) return;
+  $('terminal-status').replaceChildren(
+    activityRow('Device', `${device.name} (${device.online ? 'online' : 'offline'})`),
+    activityRow('Termux installed', yesNo(device.termuxInstalled)),
+    activityRow('Termux version', device.termuxVersion || '—'),
+    activityRow('Integration service', device.termuxBridgeReady ? 'ready' : 'not ready', device.termuxBridgeReady ? 'ok' : 'warn'),
+    activityRow('Last Termux error', device.termuxStatus?.lastError || '—'),
+  );
+}
+
+function applyTerminalSseEvent(event) {
+  const deviceId = selectedDevice('terminal-device')?.id;
+  if (!deviceId) return;
+  switch (event.type) {
+    case 'command_completed':
+    case 'command_failed': {
+      const runId = event.metadata?.runId;
+      if (!runId) break;
+      let run = terminalRunCache.get(runId);
+      if (!run) {
+        // Fetch the run from the server so we have the full output.
+        fetchTerminalRun(runId, deviceId);
+        break;
+      }
+      run = { ...run, status: event.type === 'command_completed' ? 'completed' : 'failed' };
+      if (event.metadata?.exitCode !== undefined) run.exitCode = event.metadata.exitCode;
+      if (event.metadata?.errorMessage) run.errorMessage = event.metadata.errorMessage;
+      terminalRunCache.set(runId, run);
+      showRun(run, true);
+      updateTerminalCommandHistory(runId, run.status);
+      scrollTerminalToBottom();
+      break;
+    }
+    case 'command_dispatched': {
+      const commandId = event.metadata?.commandId;
+      if (!commandId) break;
+      for (const [runId, run] of terminalRunCache) {
+        if (run.commandId === commandId) {
+          terminalRunCache.set(runId, { ...run, status: 'dispatched' });
+          showRun({ ...run, status: 'dispatched' }, run.id === terminalSelectedRunId);
+          updateTerminalCommandHistory(runId, 'dispatched');
+          break;
+        }
+      }
+      break;
+    }
+    case 'command_queued': {
+      const commandId = event.metadata?.commandId;
+      if (!commandId) break;
+      for (const [runId, run] of terminalRunCache) {
+        if (run.commandId === commandId && run.status === 'pending') {
+          terminalRunCache.set(runId, { ...run, status: 'dispatched' });
+          showRun({ ...run, status: 'dispatched' }, run.id === terminalSelectedRunId);
+          updateTerminalCommandHistory(runId, 'dispatched');
+          break;
+        }
+      }
+      break;
+    }
+  }
+}
+
+function fetchTerminalRun(runId, deviceId) {
+  apiCall(`/devices/${deviceId}/terminal/${runId}`).then((run) => {
+    terminalRunCache.set(runId, run);
+    showRun(run, run.id === terminalSelectedRunId);
+    updateTerminalCommandHistory(runId, run.status);
+    scrollTerminalToBottom();
+  }).catch(() => { /* ignore fetch failures for SSE-driven updates */ });
+}
+
+function updateTerminalCommandHistory(runId, status) {
+  const row = document.querySelector(`#terminal-commands li[data-run-id="${runId}"]`);
+  if (!row) return;
+  const pill = row.querySelector('.status-pill');
+  if (pill) {
+    const tone = status === 'completed' ? 'ok' : status === 'failed' || status === 'cancelled' ? 'bad' : 'warn';
+    const label = status === 'dispatched' ? 'delivered' : status;
+    pill.className = `pill ${tone}`;
+    pill.textContent = label;
+  }
+}
+
+function scrollTerminalToBottom() {
+  if (state.terminalMode === 'xterm' && state.term) {
+    requestAnimationFrame(() => {
+              try { if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => { state.term.scrollToBottom(); }); else state.term.scrollToBottom(); } catch { /* xterm may not expose this */ }
+    });
+  } else {
+    const fb = $('terminal-output');
+    if (fb) fb.scrollIntoView({ block: 'end' });
+  }
 }
 
 async function loadSecurity() {
@@ -1199,10 +1405,9 @@ function wireApp() {
   });
 
   // Terminal
-  $('refresh-terminal').addEventListener('click', () => loadTerminal());
-  $('terminal-device').addEventListener('change', () => loadTerminal());
+  $('refresh-terminal').addEventListener('click', () => { loadTerminal(); updateTerminalConnectionIndicator(); });
+  $('terminal-device').addEventListener('change', () => { terminalSelectedRunId = null; loadTerminal(); updateTerminalConnectionIndicator(); });
   $('terminal-form').addEventListener('submit', (event) => { event.preventDefault(); runTerminal(); });
-  $('terminal-device').addEventListener('change', () => { terminalSelectedRunId = null; });
   $('term-list').addEventListener('click', () => runTerminalAction('list', { path: $('term-path').value.trim() || '/sdcard/Download' }));
   $('term-mkdir').addEventListener('click', () => runTerminalAction('mkdir', { path: $('term-path').value.trim() || '/sdcard/Download/new-folder' }));
   $('term-copy').addEventListener('click', () => runTerminalAction('copy', { from: $('term-from').value.trim(), to: $('term-to').value.trim() }));

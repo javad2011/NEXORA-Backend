@@ -38,6 +38,7 @@ export default tseslint.config(
         clearTimeout: 'readonly',
         setInterval: 'readonly',
         clearInterval: 'readonly',
+        requestAnimationFrame: 'readonly',
         URLSearchParams: 'readonly',
         AbortController: 'readonly',
         TextDecoder: 'readonly',

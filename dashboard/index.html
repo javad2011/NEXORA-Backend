@@ -253,56 +253,68 @@
               <h2>Terminal</h2>
               <p class="muted small">Commands run inside the real Termux app on your phone.</p>
             </div>
-            <button id="refresh-terminal" class="btn ghost" type="button">Refresh</button>
-          </div>
-          <article class="card">
-            <div class="field">
-              <label for="terminal-device">Device</label>
-              <select id="terminal-device"><option value="">Select a device</option></select>
+            <div class="terminal-view-actions">
+              <span id="terminal-connection" class="connection-pill">—</span>
+              <button id="refresh-terminal" class="btn ghost compact" type="button">Refresh</button>
             </div>
-            <ul id="terminal-status" class="status-list"><li class="muted">Select a device to see its Termux status.</li></ul>
+          </div>
+          <article class="card terminal-card">
+            <div class="terminal-toolbar">
+              <div class="terminal-toolbar-field">
+                <label for="terminal-device" class="sr-only">Device</label>
+                <select id="terminal-device" class="terminal-device-select"><option value="">Select a device</option></select>
+              </div>
+              <span id="terminal-connection-name" class="terminal-connection-name muted small"></span>
+            </div>
+            <ul id="terminal-status" class="status-list terminal-status"><li class="muted">Select a device to see its Termux status.</li></ul>
 
-            <form id="terminal-form" class="terminal-input" autocomplete="off">
+            <div class="terminal-output-wrap">
+              <div id="term-js" class="term-js"></div>
+              <pre id="terminal-output" class="terminal-fallback" hidden></pre>
+            </div>
+
+            <form id="terminal-form" class="terminal-input-large" autocomplete="off">
               <span class="terminal-prompt" aria-hidden="true">$</span>
-              <label class="sr-only" for="terminal-input">Terminal command</label>
               <input id="terminal-input" type="text" placeholder="Type a command, for example: uname -a" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="send" />
               <button id="terminal-run" class="btn primary" type="submit">Run</button>
             </form>
             <p class="muted small">This is not a simulated terminal. If Termux is missing or <code>allow-external-apps=true</code> is not set, Termux returns the exact error in the output below.</p>
+
             <article class="card">
               <h3>File tools (real Termux commands)</h3>
               <p class="muted small">Paths must be inside /sdcard/Download, /sdcard/Pictures, /sdcard/DCIM, /sdcard/Documents or the Termux home folder. /sdcard paths need <code>termux-setup-storage</code> once.</p>
-              <div class="row">
-                <div class="field"><label for="term-path">Path</label><input id="term-path" placeholder="/sdcard/Download" /></div>
-                <button id="term-list" class="btn compact" type="button">List</button>
-                <button id="term-mkdir" class="btn compact" type="button">New folder</button>
-              </div>
-              <div class="row">
-                <div class="field"><label for="term-from">From</label><input id="term-from" placeholder="/sdcard/Download/a.txt" /></div>
-                <div class="field"><label for="term-to">To</label><input id="term-to" placeholder="/sdcard/Download/b.txt" /></div>
-              </div>
-              <div class="row">
-                <button id="term-copy" class="btn compact" type="button">Copy</button>
-                <button id="term-move" class="btn compact" type="button">Move</button>
-              </div>
-              <div class="row">
-                <div class="field"><label for="term-url">HTTPS URL</label><input id="term-url" placeholder="https://example.com/image.png" /></div>
-              </div>
-              <div class="row">
-                <div class="field"><label for="term-dir">Save to folder</label><input id="term-dir" placeholder="/sdcard/Download" /></div>
-                <div class="field"><label for="term-name">File name (optional)</label><input id="term-name" placeholder="image.png" /></div>
-              </div>
-              <div class="row">
-                <button id="term-download" class="btn primary compact" type="button">Download</button>
+              <div class="term-file-tools">
+                <div class="term-ft-row">
+                  <div class="term-ft-field"><label for="term-path">Path</label><input id="term-path" placeholder="/sdcard/Download" /></div>
+                  <button id="term-list" class="btn compact" type="button">List</button>
+                  <button id="term-mkdir" class="btn compact" type="button">New folder</button>
+                </div>
+                <div class="term-ft-row">
+                  <div class="term-ft-field"><label for="term-from">From</label><input id="term-from" placeholder="/sdcard/Download/a.txt" /></div>
+                  <div class="term-ft-field"><label for="term-to">To</label><input id="term-to" placeholder="/sdcard/Download/b.txt" /></div>
+                  <button id="term-copy" class="btn compact" type="button">Copy</button>
+                  <button id="term-move" class="btn compact" type="button">Move</button>
+                </div>
+                <div class="term-ft-row">
+                  <div class="term-ft-field"><label for="term-url">HTTPS URL</label><input id="term-url" placeholder="https://example.com/image.png" /></div>
+                  <div class="term-ft-field"><label for="term-dir">Save to folder</label><input id="term-dir" placeholder="/sdcard/Download" /></div>
+                  <div class="term-ft-field"><label for="term-name">File name (optional)</label><input id="term-name" placeholder="image.png" /></div>
+                  <button id="term-download" class="btn primary compact" type="button">Download</button>
+                </div>
               </div>
               <p id="term-download-status" class="note">No download running.</p>
             </article>
-            <div id="term-js" class="term-js" style="height: 300px; width: 100%;"></div>
-            <pre id="terminal-output" class="terminal-fallback" hidden></pre>
-            <h3>Command history</h3>
-            <ul id="terminal-commands" class="status-list"></ul>
-            <h3>Device events</h3>
-            <ul id="terminal-events" class="status-list"></ul>
+
+            <div class="terminal-bottom">
+              <div>
+                <h3>Command history</h3>
+                <ul id="terminal-commands" class="status-list terminal-history-list"></ul>
+              </div>
+              <div>
+                <h3>Device events</h3>
+                <ul id="terminal-events" class="status-list terminal-events-list"></ul>
+              </div>
+            </div>
           </article>
         </section>
 

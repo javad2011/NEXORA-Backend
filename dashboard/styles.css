@@ -345,7 +345,162 @@ main {
   margin: 0;
 }
 
-/* Fallback when xterm.js does not load */
+/* ---- Terminal overhaul ---- */
+.terminal-view-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.connection-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  border: 1px solid var(--line);
+  background: var(--bg-elev-2);
+  color: var(--text-dim);
+}
+.connection-pill.live {
+  background: var(--ok);
+  border-color: var(--ok);
+  color: #06251a;
+}
+.connection-pill.reconnecting {
+  background: var(--warn);
+  border-color: var(--warn);
+  color: #2a1c00;
+}
+.connection-pill.offline {
+  background: var(--bad);
+  border-color: var(--bad);
+  color: #2a0006;
+}
+.connection-pill .dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.terminal-card { padding: 16px; }
+.terminal-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 12px;
+  flex-wrap: wrap;
+}
+.terminal-toolbar-field { flex: 1 1 200px; min-width: 0; }
+.terminal-toolbar-field label { display: none; }
+.terminal-device-select {
+  min-height: 42px;
+  padding: 8px 12px;
+  font-size: 15px;
+}
+.terminal-connection-name { color: var(--text-dim); font-size: 0.82rem; }
+
+.terminal-status { margin: 0 0 14px; }
+.terminal-status li { padding: 7px 0; font-size: 0.88rem; }
+
+.terminal-output-wrap {
+  background: #060b14;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  margin: 0 0 14px;
+  overflow: hidden;
+}
+.term-js {
+  height: 340px;
+  width: 100%;
+  display: block;
+}
+
+.terminal-input-large {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 14px;
+  padding: 6px 8px 6px 14px;
+  background: #060b14;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.terminal-input-large .terminal-prompt {
+  font-size: 17px;
+  padding: 0 8px 0 2px;
+}
+.terminal-input-large input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 17px;
+  padding: 10px 0;
+  color: var(--text);
+}
+.terminal-input-large input::placeholder { color: var(--text-dim); }
+.terminal-input-large input:focus { outline: none; }
+.terminal-input-large .btn { flex: 0 0 auto; margin: 0; }
+
+.terminal-bottom {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+  margin-top: 16px;
+}
+.terminal-history-list li { padding: 8px 0; }
+.terminal-history-list li .muted { font-size: 0.78rem; }
+.terminal-events-list { max-height: 200px; overflow: auto; }
+.terminal-events-list li { padding: 6px 0; font-size: 0.82rem; }
+
+/* File tools: compact rows */
+.term-file-tools { margin-top: 4px; }
+.term-ft-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+  flex-wrap: nowrap;
+}
+.term-ft-row:last-child { margin-bottom: 0; }
+.term-ft-field {
+  flex: 1 1 120px;
+  min-width: 0;
+}
+.term-ft-field label { display: block; font-size: 0.78rem; margin: 0 0 2px; }
+.term-ft-field input {
+  width: 100%;
+  min-height: 38px;
+  padding: 7px 10px;
+  font-size: 14px;
+}
+.term-ft-row .btn.compact { flex: 0 0 auto; }
+
+@media (max-width: 700px) {
+  .terminal-bottom { grid-template-columns: 1fr; }
+  .term-ft-row { flex-wrap: wrap; }
+  .term-ft-field { flex: 1 1 100%; }
+  .term-ft-row .btn { flex: 1 1 auto; }
+  .term-js { height: 280px; }
+  .terminal-input-large input { font-size: 16px; }
+}
+
+@media (max-width: 420px) {
+  .terminal-card { padding: 12px; }
+  .terminal-output-wrap { margin: 0 0 10px; }
+  .term-js { height: 220px; }
+  .terminal-input-large { padding: 4px 6px 4px 10px; }
+  .terminal-input-large input { font-size: 15px; padding: 8px 0; }
+  .terminal-input-large .terminal-prompt { font-size: 15px; padding: 0 6px 0 2px; }
+}
+
+/* ---- Console (keep existing) ---- */
 .terminal-fallback {
   display: block;
   margin: 14px 0 0;
