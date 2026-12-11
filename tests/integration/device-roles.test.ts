@@ -171,6 +171,53 @@ describe('device roles and terminal gating', () => {
     expect(response.statusCode).toBe(409);
   });
 
+  it('allows promoting an execution device while a controller exists', async () => {
+    const poco = await pairDevice('Poco');
+    const redmi = await pairDevice('Redmi');
+    const pocoRole = await context.app.inject({
+      method: 'PATCH',
+      url: `/api/v1/devices/${poco.device.id}/role`,
+      headers: bearer(accessToken),
+      payload: { role: 'controller' },
+    });
+    expect(pocoRole.statusCode).toBe(200);
+    expect(pocoRole.json().role).toBe('controller');
+    const redmiRole = await context.app.inject({
+      method: 'PATCH',
+      url: `/api/v1/devices/${redmi.device.id}/role`,
+      headers: bearer(accessToken),
+      payload: { role: 'primary_host' },
+    });
+    expect(redmiRole.statusCode).toBe(200);
+    expect(redmiRole.json().role).toBe('primary_host');
+  });
+
+  it('can promote a device after a previous primary host was revoked', async () => {
+    const first = await pairDevice('Old primary');
+    const firstPromote = await context.app.inject({
+      method: 'PATCH',
+      url: `/api/v1/devices/${first.device.id}/role`,
+      headers: bearer(accessToken),
+      payload: { role: 'primary_host' },
+    });
+    expect(firstPromote.statusCode).toBe(200);
+    const revoke = await context.app.inject({
+      method: 'DELETE',
+      url: `/api/v1/devices/${first.device.id}`,
+      headers: bearer(accessToken),
+    });
+    expect(revoke.statusCode).toBe(200);
+    const second = await pairDevice('New primary');
+    const promoted = await context.app.inject({
+      method: 'PATCH',
+      url: `/api/v1/devices/${second.device.id}/role`,
+      headers: bearer(accessToken),
+      payload: { role: 'primary_host' },
+    });
+    expect(promoted.statusCode).toBe(200);
+    expect(promoted.json().role).toBe('primary_host');
+  });
+
   it('rejects terminal actions on a managed device', async () => {
     const paired = await pairDevice('Managed phone');
     const response = await context.app.inject({

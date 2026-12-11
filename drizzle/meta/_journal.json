@@ -64,6 +64,13 @@
       "when": 1765850400000,
       "tag": "0008_controller_executor_pairing",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1765936800000,
+      "tag": "0009_fix_primary_host_unique_and_terminal_status",
+      "breakpoints": true
     }
   ]
 }

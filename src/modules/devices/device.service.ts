@@ -487,18 +487,19 @@ export function createDeviceService(deps: DeviceServiceDeps) {
       throw conflict('device_revoked', 'A revoked device cannot be assigned a role');
     }
     if (role === 'primary_host') {
-      // Atomically unset any other primary host for this owner.
+      // Atomically unset any other primary host for this owner, including revoked
+      // ones, so a revoked primary host cannot block the unique index.
       await db
         .update(devices)
         .set({ role: 'managed_device', roleUpdatedAt: new Date(), roleUpdatedBy: ownerId, updatedAt: new Date() })
-        .where(and(eq(devices.ownerId, ownerId), eq(devices.role, 'primary_host'), eq(devices.status, 'active')));
+        .where(and(eq(devices.ownerId, ownerId), eq(devices.role, 'primary_host')));
     }
     if (role === 'controller') {
-      // Atomically unset any other controller for this owner.
+      // Atomically unset any other controller for this owner, including revoked ones.
       await db
         .update(devices)
         .set({ role: 'managed_device', roleUpdatedAt: new Date(), roleUpdatedBy: ownerId, updatedAt: new Date() })
-        .where(and(eq(devices.ownerId, ownerId), eq(devices.role, 'controller'), eq(devices.status, 'active')));
+        .where(and(eq(devices.ownerId, ownerId), eq(devices.role, 'controller')));
     }
     const now = new Date();
     const updated = await db
