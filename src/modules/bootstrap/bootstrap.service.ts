@@ -9,6 +9,7 @@ import { forbidden, notFound } from '../../shared/errors.js';
 import type { RequestMeta } from '../../shared/request-meta.js';
 import type { AuditService } from '../audit/audit.service.js';
 import type { SessionService } from '../auth/session.service.js';
+import type { OwnerSignupMailer } from '../../lib/mailer/owner-signup.js';
 
 export interface BootstrapServiceDeps {
   db: Database;
@@ -16,12 +17,17 @@ export interface BootstrapServiceDeps {
   hasher: PasswordHasher;
   audit: AuditService;
   sessions: SessionService;
+  /**
+   * Optional 1Send sign-up confirmation. It is off unless the operator sets
+   * `ONESEND_SIGNUP_EMAILS_ENABLED=true`, and it never throws.
+   */
+  ownerMailer?: Pick<OwnerSignupMailer, 'notifyOwnerCreated'>;
 }
 
 export type BootstrapService = ReturnType<typeof createBootstrapService>;
 
 export function createBootstrapService(deps: BootstrapServiceDeps) {
-  const { db, env, hasher, audit, sessions } = deps;
+  const { db, env, hasher, audit, sessions, ownerMailer } = deps;
 
   async function isCompleted(): Promise<boolean> {
     const state = await db.select({ id: bootstrapState.id }).from(bootstrapState).limit(1);
@@ -83,6 +89,8 @@ export function createBootstrapService(deps: BootstrapServiceDeps) {
       ipAddress: meta.ipAddress,
       userAgent: meta.userAgent,
     });
+
+    await ownerMailer?.notifyOwnerCreated({ email: created.email });
     return created;
   }
 

@@ -160,11 +160,13 @@ export const terminalCommandBodySchema = z
 export const terminalResultBodySchema = z
   .object({
     runId: z.string().uuid(),
-    status: z.enum(['running', 'completed', 'failed']),
+    status: z.enum(['running', 'completed', 'failed', 'expired', 'cancelled']),
     exitCode: z.number().int().min(-1).max(255).optional(),
     stdout: z.string().max(20_000).optional(),
     stderr: z.string().max(20_000).optional(),
     errorMessage: z.string().trim().max(1000).optional(),
+    startedAt: z.string().optional(),
+    completedAt: z.string().optional(),
   })
   .strict();
 
@@ -242,7 +244,7 @@ export type CommandBody = z.output<typeof queueCommandBodySchema>;
 export type CommandResultBody = z.output<typeof commandResultBodySchema>;
 export const deviceRoleBodySchema = z
   .object({
-    role: z.enum(['primary_host', 'managed_device']),
+    role: z.enum(['primary_host', 'managed_device', 'controller']),
   })
   .strict();
 

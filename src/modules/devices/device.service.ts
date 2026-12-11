@@ -1,4 +1,4 @@
-import { and, desc, eq, gt, isNull, lt } from 'drizzle-orm';
+import { and, desc, eq, gt, inArray, isNull, lt } from 'drizzle-orm';
 import type { Env } from '../../config/env.js';
 import type { Database } from '../../db/client.js';
 import { deviceCommands, deviceEvents, devicePairings, devices, smsMessages, terminalRuns } from '../../db/schema.js';
@@ -21,7 +21,7 @@ export const PAIRING_TTL_SECONDS = 600;
 
 export interface DeviceServiceDeps {
   db: Database;
-  env: Pick<Env, 'DEVICE_PRESENCE_TTL_SECONDS' | 'ENCRYPTION_KEY'>;
+  env: Pick<Env, 'DEVICE_PRESENCE_TTL_SECONDS' | 'ENCRYPTION_KEY' | 'COMMAND_EXPIRY_SECONDS'>;
   audit: AuditService;
   bus: DeviceEventBus;
 }
@@ -79,6 +79,7 @@ export interface PublicDevice {
   flashlightUpdatedAt: string | null;
   lastSeenAt: string | null;
   pairedAt: string;
+  pairedExecutorId: string | null;
   revokedAt: string | null;
   createdAt: string;
   updatedAt: string;
@@ -196,6 +197,7 @@ export function createDeviceService(deps: DeviceServiceDeps) {
       flashlightUpdatedAt: row.flashlightUpdatedAt?.toISOString() ?? null,
       lastSeenAt: row.lastSeenAt?.toISOString() ?? null,
       pairedAt: row.pairedAt.toISOString(),
+      pairedExecutorId: row.pairedExecutorId ?? null,
       revokedAt: row.revokedAt?.toISOString() ?? null,
       createdAt: row.createdAt.toISOString(),
       updatedAt: row.updatedAt.toISOString(),
@@ -473,7 +475,7 @@ export function createDeviceService(deps: DeviceServiceDeps) {
   async function setDeviceRole(
     ownerId: string,
     deviceId: string,
-    role: 'primary_host' | 'managed_device',
+    role: 'primary_host' | 'managed_device' | 'controller',
     meta?: RequestMeta,
   ): Promise<PublicDevice> {
     const existing = (
@@ -491,6 +493,13 @@ export function createDeviceService(deps: DeviceServiceDeps) {
         .update(devices)
         .set({ role: 'managed_device', roleUpdatedAt: new Date(), roleUpdatedBy: ownerId, updatedAt: new Date() })
         .where(and(eq(devices.ownerId, ownerId), eq(devices.role, 'primary_host'), eq(devices.status, 'active')));
+    }
+    if (role === 'controller') {
+      // Atomically unset any other controller for this owner.
+      await db
+        .update(devices)
+        .set({ role: 'managed_device', roleUpdatedAt: new Date(), roleUpdatedBy: ownerId, updatedAt: new Date() })
+        .where(and(eq(devices.ownerId, ownerId), eq(devices.role, 'controller'), eq(devices.status, 'active')));
     }
     const now = new Date();
     const updated = await db
@@ -512,6 +521,39 @@ export function createDeviceService(deps: DeviceServiceDeps) {
       previousRole: existing.role,
     });
     return toPublicDevice(row);
+  }
+
+  async function setPairedExecutor(ownerId: string, controllerDeviceId: string, executorDeviceId: string | null, meta?: RequestMeta): Promise<PublicDevice> {
+    const controller = (await db.select().from(devices).where(and(eq(devices.ownerId, ownerId), eq(devices.id, controllerDeviceId))).limit(1))[0];
+    if (!controller) throw notFound('Controller device not found');
+    if (controller.status !== 'active') throw conflict('device_revoked', 'A revoked device cannot be paired');
+    if (controller.role !== 'controller') throw conflict('not_controller', 'Only controller devices can be paired to an executor');
+    if (executorDeviceId !== null) {
+      const executor = (await db.select().from(devices).where(and(eq(devices.ownerId, ownerId), eq(devices.id, executorDeviceId))).limit(1))[0];
+      if (!executor) throw notFound('Execution device not found');
+      if (executor.status !== 'active') throw conflict('device_revoked', 'A revoked device cannot be paired');
+      if (executor.role !== 'primary_host') throw conflict('not_executor', 'The target must be the primary execution device');
+    }
+    const now = new Date();
+    const updated = await db
+      .update(devices)
+      .set({ pairedExecutorId: executorDeviceId, updatedAt: now })
+      .where(and(eq(devices.ownerId, ownerId), eq(devices.id, controllerDeviceId)))
+      .returning();
+    const row = updated[0] as DeviceRow;
+    await audit.record({
+      action: 'device.paired_executor_changed',
+      ownerId,
+      ipAddress: meta?.ipAddress ?? null,
+      userAgent: meta?.userAgent ?? null,
+      metadata: { controllerDeviceId, executorDeviceId },
+    });
+    return toPublicDevice(row);
+  }
+
+  async function getPairedExecutorId(ownerId: string, controllerDeviceId: string): Promise<string | null> {
+    const row = (await db.select({ pairedExecutorId: devices.pairedExecutorId }).from(devices).where(and(eq(devices.ownerId, ownerId), eq(devices.id, controllerDeviceId))).limit(1))[0];
+    return row?.pairedExecutorId ?? null;
   }
 
   async function authenticateDevice(token: string): Promise<{ id: string; ownerId: string; deviceUid: string; smsEnabled: boolean } | null> {
@@ -743,6 +785,12 @@ export function createDeviceService(deps: DeviceServiceDeps) {
     for (const row of rows) {
       await recordEvent(row.ownerId, row, 'disconnected', 'Connection lost');
     }
+    // Expire stale terminal runs.
+    const expiryCutoff = new Date(Date.now() - env.COMMAND_EXPIRY_SECONDS * 1000);
+    await db
+      .update(terminalRuns)
+      .set({ status: 'expired', completedAt: new Date() })
+      .where(and(inArray(terminalRuns.status, ['pending', 'dispatched']), lt(terminalRuns.createdAt, expiryCutoff)));
     return rows.length;
   }
 
@@ -967,11 +1015,12 @@ export function createDeviceService(deps: DeviceServiceDeps) {
       .values({ ownerId, deviceId, command, status: 'pending' })
       .returning();
     const run = insertedRun[0] as typeof terminalRuns.$inferSelect;
+    const expiresAt = new Date(Date.now() + (deps.env.COMMAND_EXPIRY_SECONDS ?? 300) * 1000);
     const queued = await queueCommand(
       ownerId,
       deviceId,
       'exec_termux',
-      { command, runId: run.id, action: 'command', destination: null },
+      { command, runId: run.id, action: 'command', destination: null, expiresAt: expiresAt.toISOString() },
       ownerId,
       meta,
     );
@@ -1077,6 +1126,10 @@ export function createDeviceService(deps: DeviceServiceDeps) {
     if (!existing) {
       throw notFound('Terminal run not found');
     }
+    // Idempotent: if already final, don't overwrite.
+    if ((existing.status === 'completed' || existing.status === 'failed') && input.status !== 'running') {
+      return toPublicTerminalRun(existing);
+    }
     const now = new Date();
     const isFinal = input.status !== 'running';
     const updated = await db
@@ -1087,8 +1140,8 @@ export function createDeviceService(deps: DeviceServiceDeps) {
         stdout: input.stdout ?? existing.stdout,
         stderr: input.stderr ?? existing.stderr,
         errorMessage: input.errorMessage ?? existing.errorMessage,
-        startedAt: existing.startedAt ?? (input.status === 'running' ? now : existing.startedAt),
-        completedAt: isFinal ? now : null,
+        startedAt: existing.startedAt ?? (input.startedAt ? new Date(input.startedAt) : (input.status === 'running' ? now : null)),
+        completedAt: isFinal ? (input.completedAt ? new Date(input.completedAt) : now) : null,
       })
       .where(eq(terminalRuns.id, existing.id))
       .returning();
@@ -1399,6 +1452,8 @@ export function createDeviceService(deps: DeviceServiceDeps) {
     renameDevice,
     revokeDevice,
     setDeviceRole,
+    setPairedExecutor,
+    getPairedExecutorId,
     authenticateDevice,
     heartbeat,
     listActivity,

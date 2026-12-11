@@ -284,8 +284,8 @@ function renderDevices() {
 
 function renderDevice(device, compact = false) {
   const card = el('article', { class: 'device' });
-  const roleLabel = device.role === 'primary_host' ? 'Primary execution host' : 'Managed device';
-  const roleClass = device.role === 'primary_host' ? 'ok' : 'muted';
+  const roleLabel = device.role === 'primary_host' ? 'Execution device' : device.role === 'controller' ? 'Controller' : 'Managed device';
+  const roleClass = device.role === 'primary_host' ? 'ok' : device.role === 'controller' ? 'warn' : 'muted';
   const title = el('div', { class: 'device-title' },
     el('h3', { text: device.name }),
     el('span', { class: `pill ${device.status === 'active' ? 'ok' : 'bad'}`, text: device.status }),
@@ -341,17 +341,53 @@ function renderDevice(device, compact = false) {
       } catch (error) { toast(error.message, true); revokeButton.disabled = false; }
     });
     if (device.role !== 'primary_host') {
-      const promoteButton = el('button', { class: 'btn compact', type: 'button', text: 'Set as primary host' });
+      const promoteButton = el('button', { class: 'btn compact', type: 'button', text: 'Set as execution device' });
       promoteButton.addEventListener('click', async () => {
-        if (!confirm(`Make "${device.name}" the primary execution host? The previous primary host becomes a managed device.`)) return;
+        if (!confirm(`Make "${device.name}" the execution device? The previous execution device becomes a managed device.`)) return;
         promoteButton.disabled = true;
         try {
           await apiCall(`/devices/${device.id}/role`, { method: 'PATCH', body: { role: 'primary_host' } });
-          toast('Primary execution host updated.');
+          toast('Execution device updated.');
           await loadDevices();
         } catch (error) { toast(error.message, true); promoteButton.disabled = false; }
       });
       actions.append(promoteButton);
+    }
+    if (device.role !== 'controller') {
+      const controllerButton = el('button', { class: 'btn compact', type: 'button', text: 'Set as controller' });
+      controllerButton.addEventListener('click', async () => {
+        if (!confirm(`Make "${device.name}" the controller? The previous controller becomes a managed device.`)) return;
+        controllerButton.disabled = true;
+        try {
+          await apiCall(`/devices/${device.id}/role`, { method: 'PATCH', body: { role: 'controller' } });
+          toast('Controller updated.');
+          await loadDevices();
+        } catch (error) { toast(error.message, true); controllerButton.disabled = false; }
+      });
+      actions.append(controllerButton);
+    }
+    if (device.role === 'controller') {
+      const executorSelect = el('select', { class: 'rename-input', 'aria-label': 'Paired execution device' });
+      const noneOption = el('option', { value: '', text: 'No explicit executor (auto)' });
+      executorSelect.append(noneOption);
+      const primaryDevices = deviceCache.filter((d) => d.role === 'primary_host');
+      for (const exec of primaryDevices) {
+        const opt = el('option', { value: exec.id, text: exec.name });
+        if (device.pairedExecutorId === exec.id) opt.selected = true;
+        executorSelect.append(opt);
+      }
+      if (!device.pairedExecutorId) noneOption.selected = true;
+      const pairButton = el('button', { class: 'btn compact', type: 'button', text: 'Save pairing' });
+      pairButton.addEventListener('click', async () => {
+        const value = executorSelect.value || null;
+        pairButton.disabled = true;
+        try {
+          await apiCall(`/devices/${device.id}/paired-executor`, { method: 'PATCH', body: { executorDeviceId: value } });
+          toast('Executor pairing saved.');
+          await loadDevices();
+        } catch (error) { toast(error.message, true); pairButton.disabled = false; }
+      });
+      actions.append(executorSelect, pairButton);
     }
     actions.append(renameInput, renameButton, revokeButton);
   }
@@ -1282,7 +1318,7 @@ function populateDeviceSelect(selectId, options = {}) {
   select.replaceChildren(el('option', { value: '', text: 'Select a device' }));
   for (const device of deviceCache) {
     if (roleFilter && device.role !== roleFilter) continue;
-    const label = device.role === 'primary_host' ? `${device.name} (Primary execution host)` : device.name;
+    const label = device.role === 'primary_host' ? `${device.name} (Execution device)` : device.role === 'controller' ? `${device.name} (Controller)` : device.name;
     select.append(el('option', { value: device.id, text: label }));
   }
   select.value = current;

@@ -124,10 +124,15 @@ export const envSchema = z
     SVIX_API_KEY: z.string().min(1).optional(),
     // splain API key for narrated explainer videos. Optional: without it the splain client is disabled.
     SPLAIN_API_KEY: z.string().min(1).optional(),
+    // 1Send transactional email key. Optional: absent or `mock` means mock mode and no send.
+    ONESEND_KEY: z.string().min(1).optional(),
+    // Switches the owner sign-up confirmation email on. Off by default.
+    ONESEND_SIGNUP_EMAILS_ENABLED: booleanString,
     LOGIN_MAX_FAILURES: z.coerce.number().int().min(1).max(100).default(5),
     LOGIN_LOCKOUT_SECONDS: z.coerce.number().int().min(1).max(86_400).default(900),
     TOTP_ISSUER: z.string().min(1).max(50).default('NEXORA'),
     DEVICE_PRESENCE_TTL_SECONDS: z.coerce.number().int().min(30).max(3600).default(120),
+    COMMAND_EXPIRY_SECONDS: z.coerce.number().int().min(30).max(86_400).default(300),
     ARGON2_MEMORY_KIB: z.coerce.number().int().min(8).max(1_048_576).default(19_456),
     ARGON2_TIME_COST: z.coerce.number().int().min(1).max(10).default(2),
     ARGON2_PARALLELISM: z.coerce.number().int().min(1).max(16).default(1),

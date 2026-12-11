@@ -82,6 +82,8 @@ export const devices = pgTable(
     role: text('role').notNull().default('managed_device'),
     roleUpdatedAt: timestamp('role_updated_at', { withTimezone: true }),
     roleUpdatedBy: text('role_updated_by'),
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    pairedExecutorId: uuid('paired_executor_id').references((): any => devices.id, { onDelete: 'set null' }),
     credentialHash: text('credential_hash'),
     manufacturer: text('manufacturer'),
     model: text('model'),

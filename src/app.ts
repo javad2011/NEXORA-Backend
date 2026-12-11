@@ -1,4 +1,5 @@
 import cors from '@fastify/cors';
+import websocket from '@fastify/websocket';
 import helmet from '@fastify/helmet';
 import rateLimit from '@fastify/rate-limit';
 import fastifyStatic from '@fastify/static';
@@ -17,7 +18,9 @@ import { registerBootstrapRoutes } from './modules/bootstrap/bootstrap.routes.js
 import { registerDeviceRoutes } from './modules/devices/device.routes.js';
 import { createDeviceService } from './modules/devices/device.service.js';
 import { createDeviceEventBus } from './modules/devices/event-bus.js';
+import { createWsConnectionPool } from './modules/devices/ws-connections.js';
 import { createBootstrapService } from './modules/bootstrap/bootstrap.service.js';
+import { createOwnerSignupMailer } from './lib/mailer/owner-signup.js';
 import { registerHealthRoutes } from './modules/health/health.routes.js';
 import { createAuthGuard } from './plugins/auth-guard.js';
 import { registerErrorHandlers } from './plugins/error-handler.js';
@@ -71,6 +74,7 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
   });
 
   await app.register(helmet);
+  await app.register(websocket);
   await app.register(cors, {
     origin: env.ALLOWED_ORIGINS.length > 0 ? env.ALLOWED_ORIGINS : false,
     methods: ['GET', 'POST', 'PATCH', 'DELETE'],
@@ -104,9 +108,15 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
   const sessions = createSessionService({ db, jwt, audit, env });
   const auth = createAuthService({ db, env, hasher, sessions, audit });
   const totp = createTotpService({ db, env, audit });
-  const bootstrap = createBootstrapService({ db, env, hasher, audit, sessions });
+  const ownerMailer = createOwnerSignupMailer({
+    apiKey: env.ONESEND_KEY,
+    enabled: env.ONESEND_SIGNUP_EMAILS_ENABLED,
+    logger: app.log,
+  });
+  const bootstrap = createBootstrapService({ db, env, hasher, audit, sessions, ownerMailer });
   const bus = createDeviceEventBus();
   const devices = createDeviceService({ db, env, audit, bus });
+  const wsPool = createWsConnectionPool();
   const authenticate = createAuthGuard({ jwt, sessions });
 
   const sweeper = setInterval(() => {
@@ -123,7 +133,7 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
   registerHealthRoutes(app, { pool, expectedMigrationCount });
   registerBootstrapRoutes(app, { env, bootstrap });
   registerAuthRoutes(app, { env, auth, sessions, totp, authenticate });
-  registerDeviceRoutes(app, { env, devices, bus, authenticate });
+  registerDeviceRoutes(app, { env, devices, bus, authenticate, wsPool });
 
   app.get('/', async (_request, reply) => reply.redirect('/dashboard/', 302));
   await app.register(fastifyStatic, {

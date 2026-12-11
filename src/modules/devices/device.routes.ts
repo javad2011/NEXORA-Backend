@@ -1,4 +1,5 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
+import { z } from 'zod';
 import type { Env } from '../../config/env.js';
 import type { AuthGuard } from '../../plugins/auth-guard.js';
 import { protectedRoute, requireAuth } from '../../plugins/auth-guard.js';
@@ -25,17 +26,29 @@ import {
 } from './device.schemas.js';
 import type { DeviceEventBus } from './event-bus.js';
 import type { DeviceService } from './device.service.js';
+import type { WsConnectionPool } from './ws-connections.js';
 
 export interface DeviceRoutesDeps {
-  env: Pick<Env, 'AUTH_RATE_LIMIT_MAX' | 'RATE_LIMIT_WINDOW_SECONDS'>;
+  env: Pick<Env, 'AUTH_RATE_LIMIT_MAX' | 'RATE_LIMIT_WINDOW_SECONDS' | 'COMMAND_EXPIRY_SECONDS'>;
   devices: DeviceService;
   bus: DeviceEventBus;
   authenticate: AuthGuard;
+  wsPool: WsConnectionPool;
 }
 
 function readDeviceToken(request: FastifyRequest): string {
   const header = request.headers['x-device-token'];
-  return typeof header === 'string' ? header.trim() : '';
+  if (typeof header === 'string' && header.trim()) {
+    return header.trim();
+  }
+  const auth = request.headers['authorization'];
+  if (typeof auth === 'string') {
+    const match = auth.match(/^Bearer\s+(.+)$/i);
+    if (match && match[1]) {
+      return match[1].trim();
+    }
+  }
+  return '';
 }
 
 export function registerDeviceRoutes(app: FastifyInstance, deps: DeviceRoutesDeps): void {
@@ -102,6 +115,13 @@ export function registerDeviceRoutes(app: FastifyInstance, deps: DeviceRoutesDep
     return deps.devices.setDeviceRole(ownerId, params.id, body.role, getRequestMeta(request));
   });
 
+  app.patch('/api/v1/devices/:id/paired-executor', protectedRoute(deps.authenticate, strictLimit), async (request) => {
+    const { ownerId } = requireAuth(request);
+    const params = deviceParamSchema.parse(request.params);
+    const body = z.object({ executorDeviceId: z.string().uuid().nullable() }).parse(request.body ?? {});
+    return deps.devices.setPairedExecutor(ownerId, params.id, body.executorDeviceId, getRequestMeta(request));
+  });
+
   // Command queue (owner-facing).
   app.post('/api/v1/devices/:id/commands', protectedRoute(deps.authenticate, strictLimit), async (request, reply) => {
     const { ownerId } = requireAuth(request);
@@ -152,31 +172,80 @@ export function registerDeviceRoutes(app: FastifyInstance, deps: DeviceRoutesDep
 
   // ---- Terminal: real Termux command execution --------------------------------
 
-  app.post('/api/v1/devices/:id/terminal', protectedRoute(deps.authenticate, strictLimit), async (request, reply) => {
-    const { ownerId } = requireAuth(request);
+  app.post('/api/v1/devices/:id/terminal', { config: strictLimit }, async (request, reply) => {
+    // Support both owner JWT and device token auth.
+    let ownerId: string;
+    const deviceToken = readDeviceToken(request);
+    if (deviceToken) {
+      const device = await deps.devices.authenticateDevice(deviceToken);
+      if (!device) {
+        throw unauthorized('invalid_device_token', 'Invalid or revoked device token');
+      }
+      const deviceInfo = await deps.devices.getDevice(device.ownerId, device.id);
+      if (deviceInfo.role !== 'controller' && deviceInfo.role !== 'primary_host') {
+        throw unauthorized('device_not_controller', 'Only controller devices can send terminal commands');
+      }
+      ownerId = device.ownerId;
+    } else {
+      const auth = requireAuth(request);
+      ownerId = auth.ownerId;
+    }
     const params = deviceParamSchema.parse(request.params);
     const body = terminalCommandBodySchema.parse(request.body ?? {});
     const run = await deps.devices.queueTerminalCommand(ownerId, params.id, body.command, getRequestMeta(request));
     return reply.status(202).send(run);
   });
 
-  app.get('/api/v1/devices/:id/terminal', protectedRoute(deps.authenticate), async (request) => {
-    const { ownerId } = requireAuth(request);
+  app.get('/api/v1/devices/:id/terminal', async (request) => {
+    let ownerId: string;
+    const deviceToken = readDeviceToken(request);
+    if (deviceToken) {
+      const device = await deps.devices.authenticateDevice(deviceToken);
+      if (!device) {
+        throw unauthorized('invalid_device_token', 'Invalid or revoked device token');
+      }
+      ownerId = device.ownerId;
+    } else {
+      const auth = requireAuth(request);
+      ownerId = auth.ownerId;
+    }
     const params = deviceParamSchema.parse(request.params);
     const query = activityQuerySchema.parse(request.query ?? {});
     return { runs: await deps.devices.listTerminalRuns(ownerId, params.id, query.limit) };
   });
 
-  app.get('/api/v1/devices/:id/terminal/:runId', protectedRoute(deps.authenticate), async (request) => {
-    const { ownerId } = requireAuth(request);
+  app.get('/api/v1/devices/:id/terminal/:runId', async (request) => {
+    let ownerId: string;
+    const deviceToken = readDeviceToken(request);
+    if (deviceToken) {
+      const device = await deps.devices.authenticateDevice(deviceToken);
+      if (!device) {
+        throw unauthorized('invalid_device_token', 'Invalid or revoked device token');
+      }
+      ownerId = device.ownerId;
+    } else {
+      const auth = requireAuth(request);
+      ownerId = auth.ownerId;
+    }
     const params = deviceParamSchema.parse(request.params);
     const runId = (request.params as { runId?: string }).runId ?? '';
     await deps.devices.getDevice(ownerId, params.id);
     return deps.devices.getTerminalRun(ownerId, runId);
   });
 
-  app.delete('/api/v1/devices/:id/terminal/:runId', protectedRoute(deps.authenticate, strictLimit), async (request) => {
-    const { ownerId } = requireAuth(request);
+  app.delete('/api/v1/devices/:id/terminal/:runId', { config: strictLimit }, async (request) => {
+    let ownerId: string;
+    const deviceToken = readDeviceToken(request);
+    if (deviceToken) {
+      const device = await deps.devices.authenticateDevice(deviceToken);
+      if (!device) {
+        throw unauthorized('invalid_device_token', 'Invalid or revoked device token');
+      }
+      ownerId = device.ownerId;
+    } else {
+      const auth = requireAuth(request);
+      ownerId = auth.ownerId;
+    }
     const params = deviceParamSchema.parse(request.params);
     const runId = (request.params as { runId?: string }).runId ?? '';
     await deps.devices.getDevice(ownerId, params.id);
@@ -269,6 +338,271 @@ export function registerDeviceRoutes(app: FastifyInstance, deps: DeviceRoutesDep
     const { ownerId } = requireAuth(request);
     const query = activityQuerySchema.parse(request.query ?? {});
     return { events: await deps.devices.listActivity(ownerId, query) };
+  });
+
+  // ---- WebSocket: real-time terminal command streaming -----------------------
+
+  // ---- WebSocket: real-time terminal command streaming -----------------------
+  // Secure handshake: the device token is NEVER passed in the URL query string.
+  // The client opens the socket, then sends { type: 'auth', token } as the first
+  // message. The backend authenticates, registers the connection, and replies
+  // { type: 'auth_ok' }. All subsequent messages require an authenticated session.
+
+  app.get('/api/v1/devices/:id/terminal/stream', { websocket: true }, async (socket, request) => {
+    const params = deviceParamSchema.parse(request.params);
+    const deviceIdParam = params.id;
+
+    let authenticated = false;
+    let device: { id: string; ownerId: string; deviceUid: string; smsEnabled: boolean } | null = null;
+    let deviceInfo: { id: string; role: string; ownerId?: string } | null = null;
+    let pingInterval: ReturnType<typeof setInterval> | null = null;
+
+    const authTimeout = setTimeout(() => {
+      if (!authenticated) {
+        try { socket.close(4001, 'auth_timeout'); } catch { /* ignore */ }
+      }
+    }, 10_000);
+
+    const cleanup = () => {
+      if (pingInterval) { clearInterval(pingInterval); pingInterval = null; }
+      clearTimeout(authTimeout);
+      if (device) {
+        try { deps.wsPool.unregister(device.id); } catch { /* ignore */ }
+      }
+    };
+
+    socket.on('close', cleanup);
+    socket.on('error', cleanup);
+
+    socket.on('message', async (raw: Buffer | string) => {
+      let msg: Record<string, unknown>;
+      try {
+        msg = JSON.parse(typeof raw === 'string' ? raw : raw.toString());
+      } catch {
+        socket.send(JSON.stringify({ type: 'error', message: 'invalid_json' }));
+        return;
+      }
+
+      // ---- Secure authentication handshake ---------------------------------
+      if (!authenticated) {
+        if (msg.type !== 'auth') {
+          socket.send(JSON.stringify({ type: 'error', message: 'auth_required' }));
+          return;
+        }
+        const token = typeof msg.token === 'string' ? msg.token.trim() : '';
+        const dev = await deps.devices.authenticateDevice(token);
+        if (!dev) {
+          socket.send(JSON.stringify({ type: 'error', message: 'invalid_device_token' }));
+          socket.close(4001, 'invalid_device_token');
+          return;
+        }
+        // The token is authoritative. The path id is informational; register the
+        // connection under the authenticated device's own id.
+        const info = await deps.devices.getDevice(dev.ownerId, dev.id).catch(() => null);
+        if (!info) {
+          socket.send(JSON.stringify({ type: 'error', message: 'device_not_found' }));
+          socket.close(4002, 'device_not_found');
+          return;
+        }
+
+        device = dev;
+        deviceInfo = info as { id: string; role: string; ownerId?: string };
+        authenticated = true;
+        clearTimeout(authTimeout);
+
+        // Register the connection.
+        const conn = {
+          deviceId: dev.id,
+          ownerId: dev.ownerId,
+          role: (info as { role: string }).role,
+          socket,
+          connectedAt: Date.now(),
+          lastPongAt: Date.now(),
+        };
+        deps.wsPool.register(conn);
+
+        // Push any pending terminal runs to a (re)connecting executor.
+        if ((info as { role: string }).role === 'primary_host') {
+          void deps.devices.listTerminalRuns(dev.ownerId, dev.id, 50).then((runs) => {
+            for (const run of runs) {
+              if (run.status === 'pending' || run.status === 'dispatched') {
+                deps.wsPool.send(dev.id, {
+                  type: 'exec_termux',
+                  runId: run.id,
+                  command: run.command,
+                  backendTimestamp: Date.now(),
+                  expiresAt: new Date(Date.now() + deps.env.COMMAND_EXPIRY_SECONDS * 1000).toISOString(),
+                });
+              }
+            }
+          }).catch(() => { /* ignore */ });
+        }
+
+        // Ping/pong keepalive.
+        pingInterval = setInterval(() => {
+          if (socket.readyState === 1) {
+            try {
+              socket.send(JSON.stringify({ type: 'ping', timestamp: Date.now() }));
+            } catch {
+              // Connection may be closing.
+            }
+          }
+        }, 30_000);
+
+        socket.send(JSON.stringify({ type: 'auth_ok', deviceId: dev.id, role: (info as { role: string }).role, timestamp: Date.now() }));
+        socket.send(JSON.stringify({ type: 'connected', deviceId: dev.id, role: (info as { role: string }).role, timestamp: Date.now() }));
+        return;
+      }
+
+      const dev = device!;
+      const info = deviceInfo!;
+
+      // Handle pong.
+      if (msg.type === 'pong') {
+        const c = deps.wsPool.get(dev.id);
+        if (c) c.lastPongAt = Date.now();
+        return;
+      }
+
+      // Handle command from controller.
+      if (msg.type === 'command' && info.role === 'controller') {
+        let targetDeviceId = typeof msg.targetDeviceId === 'string' ? msg.targetDeviceId : deviceIdParam;
+        // Explicit pairing: a controller targets its paired executor, not an arbitrary device.
+        if (info.role === 'controller') {
+          const paired = await deps.devices.getPairedExecutorId(dev.ownerId, dev.id);
+          if (paired) {
+            targetDeviceId = paired;
+          }
+        }
+        const command = typeof msg.command === 'string' ? msg.command.trim() : '';
+        const clientTimestamp = typeof msg.clientTimestamp === 'number' ? msg.clientTimestamp : Date.now();
+        const requestId = typeof msg.requestId === 'string' ? msg.requestId : `req-${Date.now()}`;
+        const backendReceiveTs = Date.now();
+
+        if (command.length === 0 || command.length > 2000) {
+          socket.send(JSON.stringify({ type: 'error', requestId, message: 'invalid_command' }));
+          return;
+        }
+
+        try {
+          const run = await deps.devices.queueTerminalCommand(dev.ownerId, targetDeviceId, command, {
+            ipAddress: null,
+            userAgent: 'websocket-controller',
+          });
+
+          const backendPushTs = Date.now();
+          // Push the command to the executor if connected.
+          const expiresAt = new Date(backendPushTs + deps.env.COMMAND_EXPIRY_SECONDS * 1000).toISOString();
+          const pushed = deps.wsPool.send(targetDeviceId, {
+            type: 'exec_termux',
+            runId: run.id,
+            command,
+            backendTimestamp: backendPushTs,
+            expiresAt,
+          });
+
+          socket.send(JSON.stringify({
+            type: 'queued',
+            runId: run.id,
+            requestId,
+            status: run.status,
+            pushed,
+            timestamp: Date.now(),
+            timings: {
+              submissionMs: backendReceiveTs - clientTimestamp,
+              queueMs: backendPushTs - backendReceiveTs,
+            },
+          }));
+        } catch (err: unknown) {
+          const errMsg = err instanceof Error ? err.message : 'queue_failed';
+          socket.send(JSON.stringify({
+            type: 'error',
+            requestId,
+            message: errMsg,
+            code: 'unknown',
+          }));
+        }
+        return;
+      }
+
+      // Handle result from executor.
+      if (msg.type === 'result' && (info.role === 'primary_host' || info.role === 'managed_device')) {
+        const runId = typeof msg.runId === 'string' ? msg.runId : '';
+        if (!runId) {
+          socket.send(JSON.stringify({ type: 'error', message: 'missing_runId' }));
+          return;
+        }
+
+        try {
+          const status = typeof msg.status === 'string' ? msg.status : 'completed';
+          const stdout = typeof msg.stdout === 'string' ? msg.stdout : null;
+          const stderr = typeof msg.stderr === 'string' ? msg.stderr : null;
+          const exitCode = typeof msg.exitCode === 'number' ? msg.exitCode : null;
+          const errorMessage = typeof msg.errorMessage === 'string' ? msg.errorMessage : null;
+          const startedAt = typeof msg.startedAt === 'number' || typeof msg.startedAt === 'string' ? new Date(msg.startedAt as string | number).toISOString() : undefined;
+          const completedAt = typeof msg.completedAt === 'number' || typeof msg.completedAt === 'string' ? new Date(msg.completedAt as string | number).toISOString() : undefined;
+          const result = await deps.devices.reportTerminalResult(dev.ownerId, dev.id, {
+            runId,
+            status: status as 'running' | 'completed' | 'failed',
+            stdout: stdout ?? undefined,
+            stderr: stderr ?? undefined,
+            exitCode: exitCode ?? undefined,
+            errorMessage: errorMessage ?? undefined,
+            startedAt,
+            completedAt,
+          });
+
+          const backendReceiveResultTs = Date.now();
+          const executorReceivedAt = typeof msg.executorReceivedAt === 'number' ? msg.executorReceivedAt : null;
+          const backendTimestamp = typeof msg.backendTimestamp === 'number' ? msg.backendTimestamp : null;
+          const deliveryMs = (executorReceivedAt !== null && backendTimestamp !== null) ? executorReceivedAt - backendTimestamp : null;
+          const executionMs = (typeof msg.startedAt === 'number' && typeof msg.completedAt === 'number') ? msg.completedAt - msg.startedAt : null;
+          const resultDeliveryMs = (typeof msg.completedAt === 'number') ? backendReceiveResultTs - msg.completedAt : null;
+
+          // Relay result to the controller if connected.
+          const controllers = deps.wsPool.getByOwner(dev.ownerId).filter((c) => c.role === 'controller');
+          for (const ctrl of controllers) {
+            deps.wsPool.send(ctrl.deviceId, {
+              type: 'result',
+              runId,
+              status: result.status,
+              exitCode: result.exitCode,
+              stdout: result.stdout,
+              stderr: result.stderr,
+              errorMessage: result.errorMessage,
+              backendReceiveResultTs,
+              timings: {
+                executionMs,
+                deliveryMs,
+                resultDeliveryMs,
+              },
+            });
+          }
+
+          socket.send(JSON.stringify({ type: 'ack', runId }));
+        } catch (err: unknown) {
+          const errMsg = err instanceof Error ? err.message : 'result_failed';
+          socket.send(JSON.stringify({ type: 'error', runId, message: errMsg }));
+        }
+        return;
+      }
+
+      // Handle stdout/stderr chunks from executor.
+      if ((msg.type === 'stdout' || msg.type === 'stderr') && (info.role === 'primary_host' || info.role === 'managed_device')) {
+        const runId = typeof msg.runId === 'string' ? msg.runId : '';
+        const chunk = typeof msg.chunk === 'string' ? msg.chunk : '';
+        if (!runId || !chunk) return;
+
+        const controllers = deps.wsPool.getByOwner(dev.ownerId).filter((c) => c.role === 'controller');
+        for (const ctrl of controllers) {
+          deps.wsPool.send(ctrl.deviceId, { type: msg.type, runId, chunk });
+        }
+        return;
+      }
+
+      socket.send(JSON.stringify({ type: 'error', message: 'unknown_message_type' }));
+    });
+
   });
 
   app.get('/api/v1/stream', protectedRoute(deps.authenticate, { rateLimit: false }), async (request, reply) => {
