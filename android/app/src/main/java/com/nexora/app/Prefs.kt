@@ -76,4 +76,9 @@ object Prefs {
     var termuxError: String
         get() = prefs.getString("termux_error", "") ?: ""
         set(value) = prefs.edit().putString("termux_error", value).apply()
+
+    /** The device's role as assigned by the owner: primary_host or managed_device. */
+    var deviceRole: String
+        get() = prefs.getString("device_role", "managed_device") ?: "managed_device"
+        set(value) = prefs.edit().putString("device_role", value).apply()
 }

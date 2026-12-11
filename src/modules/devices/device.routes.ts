@@ -21,6 +21,7 @@ import {
   terminalCommandBodySchema,
   terminalProgressBodySchema,
   terminalResultBodySchema,
+  deviceRoleBodySchema,
 } from './device.schemas.js';
 import type { DeviceEventBus } from './event-bus.js';
 import type { DeviceService } from './device.service.js';
@@ -92,6 +93,13 @@ export function registerDeviceRoutes(app: FastifyInstance, deps: DeviceRoutesDep
     const { ownerId } = requireAuth(request);
     const params = deviceParamSchema.parse(request.params);
     return deps.devices.revokeDevice(ownerId, params.id, getRequestMeta(request));
+  });
+
+  app.patch('/api/v1/devices/:id/role', protectedRoute(deps.authenticate, strictLimit), async (request) => {
+    const { ownerId } = requireAuth(request);
+    const params = deviceParamSchema.parse(request.params);
+    const body = deviceRoleBodySchema.parse(request.body ?? {});
+    return deps.devices.setDeviceRole(ownerId, params.id, body.role, getRequestMeta(request));
   });
 
   // Command queue (owner-facing).

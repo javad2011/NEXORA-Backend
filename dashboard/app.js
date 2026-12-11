@@ -243,7 +243,7 @@ async function loadDevices() {
     renderDevices();
     populateDeviceFilter();
     populateDeviceSelect('control-device');
-    populateDeviceSelect('terminal-device');
+    populateDeviceSelect('terminal-device', { roleFilter: 'primary_host' });
     populateDeviceSelect('sms-device');
     populateDeviceSelect('conn-device');
     populateDeviceSelect('sim-device');
@@ -284,12 +284,15 @@ function renderDevices() {
 
 function renderDevice(device, compact = false) {
   const card = el('article', { class: 'device' });
+  const roleLabel = device.role === 'primary_host' ? 'Primary execution host' : 'Managed device';
+  const roleClass = device.role === 'primary_host' ? 'ok' : 'muted';
   const title = el('div', { class: 'device-title' },
     el('h3', { text: device.name }),
     el('span', { class: `pill ${device.status === 'active' ? 'ok' : 'bad'}`, text: device.status }),
     device.status === 'active'
       ? el('span', { class: `pill ${device.online ? 'ok' : 'warn'}`, text: device.online ? 'online' : 'offline' })
       : '',
+    el('span', { class: `pill ${roleClass}`, text: roleLabel }),
   );
   card.append(el('div', { class: 'device-head' },
     title,
@@ -337,6 +340,19 @@ function renderDevice(device, compact = false) {
         await loadDevices();
       } catch (error) { toast(error.message, true); revokeButton.disabled = false; }
     });
+    if (device.role !== 'primary_host') {
+      const promoteButton = el('button', { class: 'btn compact', type: 'button', text: 'Set as primary host' });
+      promoteButton.addEventListener('click', async () => {
+        if (!confirm(`Make "${device.name}" the primary execution host? The previous primary host becomes a managed device.`)) return;
+        promoteButton.disabled = true;
+        try {
+          await apiCall(`/devices/${device.id}/role`, { method: 'PATCH', body: { role: 'primary_host' } });
+          toast('Primary execution host updated.');
+          await loadDevices();
+        } catch (error) { toast(error.message, true); promoteButton.disabled = false; }
+      });
+      actions.append(promoteButton);
+    }
     actions.append(renameInput, renameButton, revokeButton);
   }
   card.append(actions);
@@ -449,7 +465,14 @@ async function queueCommand(deviceId, type, payload) {
 let terminalDeviceId = '';
 
 async function loadTerminal(quiet = false) {
-  populateDeviceSelect('terminal-device');
+  populateDeviceSelect('terminal-device', { roleFilter: 'primary_host' });
+  const primaryDevices = deviceCache.filter((d) => d.role === 'primary_host');
+  if (primaryDevices.length === 0) {
+    $('terminal-status').replaceChildren(el('li', { class: 'muted', text: 'No primary execution host configured. Designate one in the Devices section.' }));
+    $('terminal-commands').replaceChildren();
+    $('terminal-events').replaceChildren();
+    return;
+  }
   const device = selectedDevice('terminal-device');
   if (!device) {
     $('terminal-status').replaceChildren(el('li', { class: 'muted', text: 'Select a device to see its Termux status.' }));
@@ -1251,12 +1274,17 @@ async function loadSecurity() {
   await loadDevices();
 }
 
-function populateDeviceSelect(selectId) {
+function populateDeviceSelect(selectId, options = {}) {
   const select = $(selectId);
   if (!select) return;
   const current = select.value;
+  const roleFilter = options.roleFilter || null;
   select.replaceChildren(el('option', { value: '', text: 'Select a device' }));
-  for (const device of deviceCache) select.append(el('option', { value: device.id, text: device.name }));
+  for (const device of deviceCache) {
+    if (roleFilter && device.role !== roleFilter) continue;
+    const label = device.role === 'primary_host' ? `${device.name} (Primary execution host)` : device.name;
+    select.append(el('option', { value: device.id, text: label }));
+  }
   select.value = current;
 }
 
@@ -1531,4 +1559,8 @@ async function boot() {
 }
 
 boot().catch((error) => { console.error(`NEXORA: boot failed: ${error.message}`); });
+// Expose a test-only bridge so smoke tests can invoke the real SSE handler
+// from the same closure without reimplementing it.
+state.__test = state.__test || {};
+state.__test.handleTerminalSseEvent = function (event) { applyTerminalSseEvent(event); };
 window.__nexoraState = state;

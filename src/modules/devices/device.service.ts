@@ -34,6 +34,9 @@ export interface PublicDevice {
   name: string;
   platform: string;
   status: string;
+  role: string;
+  roleUpdatedAt: string | null;
+  roleUpdatedBy: string | null;
   online: boolean;
   manufacturer: string | null;
   model: string | null;
@@ -148,6 +151,9 @@ export function createDeviceService(deps: DeviceServiceDeps) {
       name: row.name,
       platform: row.platform,
       status: row.status,
+      role: row.role,
+      roleUpdatedAt: row.roleUpdatedAt?.toISOString() ?? null,
+      roleUpdatedBy: row.roleUpdatedBy ?? null,
       online: row.status === 'active' && computePresence(row.lastSeenAt, env.DEVICE_PRESENCE_TTL_SECONDS),
       manufacturer: row.manufacturer,
       model: row.model,
@@ -461,6 +467,50 @@ export function createDeviceService(deps: DeviceServiceDeps) {
       metadata: { deviceId },
     });
     await recordEvent(ownerId, row, 'revoked', 'Device access revoked');
+    return toPublicDevice(row);
+  }
+
+  async function setDeviceRole(
+    ownerId: string,
+    deviceId: string,
+    role: 'primary_host' | 'managed_device',
+    meta?: RequestMeta,
+  ): Promise<PublicDevice> {
+    const existing = (
+      await db.select().from(devices).where(and(eq(devices.ownerId, ownerId), eq(devices.id, deviceId))).limit(1)
+    )[0];
+    if (!existing) {
+      throw notFound('Device not found');
+    }
+    if (existing.status !== 'active') {
+      throw conflict('device_revoked', 'A revoked device cannot be assigned a role');
+    }
+    if (role === 'primary_host') {
+      // Atomically unset any other primary host for this owner.
+      await db
+        .update(devices)
+        .set({ role: 'managed_device', roleUpdatedAt: new Date(), roleUpdatedBy: ownerId, updatedAt: new Date() })
+        .where(and(eq(devices.ownerId, ownerId), eq(devices.role, 'primary_host'), eq(devices.status, 'active')));
+    }
+    const now = new Date();
+    const updated = await db
+      .update(devices)
+      .set({ role, roleUpdatedAt: now, roleUpdatedBy: ownerId, updatedAt: now })
+      .where(and(eq(devices.ownerId, ownerId), eq(devices.id, deviceId)))
+      .returning();
+    const row = updated[0] as DeviceRow;
+    await audit.record({
+      action: 'device.role_changed',
+      ownerId,
+      ipAddress: meta?.ipAddress ?? null,
+      userAgent: meta?.userAgent ?? null,
+      metadata: { deviceId, role, previousRole: existing.role },
+    });
+    await recordEvent(ownerId, row, 'role_changed', `Device role changed to ${role}`, {
+      deviceId,
+      role,
+      previousRole: existing.role,
+    });
     return toPublicDevice(row);
   }
 
@@ -901,7 +951,10 @@ export function createDeviceService(deps: DeviceServiceDeps) {
     rawCommand: string,
     meta?: RequestMeta,
   ): Promise<PublicTerminalRun> {
-    await requireActiveDevice(ownerId, deviceId);
+    const device = await requireActiveDevice(ownerId, deviceId);
+    if (device.role !== 'primary_host') {
+      throw conflict('device_not_primary_host', 'Terminal commands run only on the primary execution host');
+    }
     const command = rawCommand.trim();
     if (command.length === 0) {
       throw badRequest('invalid_command_payload', 'The terminal command is empty');
@@ -1299,6 +1352,7 @@ export function createDeviceService(deps: DeviceServiceDeps) {
     getDevice,
     renameDevice,
     revokeDevice,
+    setDeviceRole,
     authenticateDevice,
     heartbeat,
     listActivity,

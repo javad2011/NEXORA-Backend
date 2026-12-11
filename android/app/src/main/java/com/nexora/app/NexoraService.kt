@@ -135,6 +135,11 @@ class NexoraService : Service() {
                 val result = ApiClient.heartbeat(Prefs.serverUrl, Prefs.deviceToken, state)
                 val ping = System.currentTimeMillis() - startedAt
                 if (result.ok) {
+                    try {
+                        val role = org.json.JSONObject(result.body).optString("role", "")
+                        if (role.isNotBlank()) Prefs.deviceRole = role
+                    } catch (_: Exception) {
+                    }
                     if (lastNetworkState == false) Logger.log("Network Restored")
                     lastNetworkState = true
                     AppStatus.pingMs = ping
@@ -335,6 +340,12 @@ class NexoraService : Service() {
                             .put("note", "Termux must be installed and allow-external-apps must be true for commands to run.")
                     }
                     "exec_termux" -> {
+                        if (Prefs.deviceRole != "primary_host") {
+                            val refused = CommandOutcome("failed", null, "This device is not the primary execution host. Terminal commands run only on the primary host.")
+                            deliverCommand(id, refused)
+                            Logger.log("Termux command refused: device is not the primary execution host")
+                            continue
+                        }
                         runTermuxCommand(id, payload)
                         continue
                     }

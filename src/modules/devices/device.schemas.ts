@@ -241,6 +241,13 @@ export const commandParamSchema = z
 
 export type CommandBody = z.output<typeof queueCommandBodySchema>;
 export type CommandResultBody = z.output<typeof commandResultBodySchema>;
+export const deviceRoleBodySchema = z
+  .object({
+    role: z.enum(['primary_host', 'managed_device']),
+  })
+  .strict();
+
 export type TerminalCommandBody = z.output<typeof terminalCommandBodySchema>;
+export type DeviceRoleBody = z.output<typeof deviceRoleBodySchema>;
 export type TerminalResultBody = z.output<typeof terminalResultBodySchema>;
 export type SmsIngestBody = z.output<typeof smsIngestBodySchema>;
