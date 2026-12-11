@@ -350,9 +350,8 @@ export function createDeviceService(deps: DeviceServiceDeps) {
 
       let device: DeviceRow;
       if (existing) {
-        if (existing.status === 'active') {
-          throw conflict('device_already_paired', 'This device is already paired');
-        }
+        // Allow re-pairing an already-active device to rotate its device token.
+        // Role and paired executor are preserved (not in the update set).
         const updated = await tx
           .update(devices)
           .set({
