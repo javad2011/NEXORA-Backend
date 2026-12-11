@@ -1139,7 +1139,6 @@ function handleDeviceEvent(event) {
     if (state.activeView === 'sms') loadSms(true);
     if (state.activeView === 'terminal') {
       updateTerminalDeviceStatus(device);
-      applyTerminalSseEvent(event);
     }
     if (state.activeView === 'overview') loadOverview();
   } else {
@@ -1164,47 +1163,44 @@ function updateTerminalDeviceStatus(device) {
 }
 
 function applyTerminalSseEvent(event) {
-  const deviceId = selectedDevice('terminal-device')?.id;
+  // The SSE event is a DeviceEvent: { id, deviceId, deviceName, type, message, metadata, createdAt }.
+  const deviceId = event.deviceId;
   if (!deviceId) return;
-  // Use the top-level status field (the SSE event's status, not a 'type' field).
-  const status = event.status || '';
-  if (status !== 'completed' && status !== 'failed' && status !== 'dispatched' && status !== 'queued') return;
 
-  // Try matching by runId first.
-  let runId = event.runId || event.metadata?.runId || '';
-  let run = runId ? terminalRunCache.get(runId) : undefined;
-
-  // If no runId match, fall back to matching by command text on this device.
-  // This covers backends that emit terminal events without a runId in the event.
-  if (!run && event.cmd) {
-    const candidates = [];
-    for (const [, r] of terminalRunCache) {
-      if (r.deviceId === deviceId && r.command === event.cmd && r.status !== 'completed') {
-        candidates.push(r);
-      }
-    }
-    if (candidates.length === 1) {
-      run = candidates[0];
-      runId = run.id;
-    }
-  }
-
-  if (!run) {
-    if (runId) fetchTerminalRun(runId, deviceId);
+  const eventType = event.type;
+  if (eventType !== 'command_completed' && eventType !== 'command_failed' && eventType !== 'command_dispatched' && eventType !== 'command_queued') {
     return;
   }
 
-  const newStatus = status === 'completed' ? 'completed' : status === 'failed' ? 'failed' : status === 'dispatched' ? 'dispatched' : 'queued';
-  const updated = {
-    ...run,
-    status: newStatus,
-    exitCode: event.exit_code != null ? event.exit_code : run.exitCode,
-    errorMessage: event.errorMessage || run.errorMessage,
-    stdout: event.data != null ? event.data : run.stdout,
-  };
-  terminalRunCache.set(run.id, updated);
-  showRun(updated, run.id === terminalSelectedRunId);
-  updateTerminalCommandHistory(run.id, updated.status);
+  // The runId is in metadata for terminal events.
+  const metadata = (event.metadata as Record<string, unknown>) || {};
+  const runId = (metadata.runId as string) || '';
+  if (!runId) return;
+
+  // For completion events, always fetch the latest run from the server so the
+  // real stdout, stderr, exit code and error message are shown. The SSE event
+  // only carries the runId, exitCode and errorMessage; the full output comes
+  // from the terminal run endpoint.
+  if (eventType === 'command_completed' || eventType === 'command_failed') {
+    fetchTerminalRun(runId, deviceId);
+    return;
+  }
+
+  let run = terminalRunCache.get(runId);
+  if (!run) {
+    fetchTerminalRun(runId, deviceId);
+    return;
+  }
+
+  if (eventType === 'command_dispatched') {
+    run = { ...run, status: 'dispatched' };
+  } else if (eventType === 'command_queued') {
+    run = { ...run, status: 'queued' };
+  }
+
+  terminalRunCache.set(runId, run);
+  showRun(run, run.id === terminalSelectedRunId);
+  updateTerminalCommandHistory(run.id, run.status);
   scrollTerminalToBottom();
 }
 
