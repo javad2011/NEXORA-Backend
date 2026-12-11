@@ -1556,7 +1556,42 @@ function wireApp() {
         },
       });
       const note = $('pair-result');
-      note.textContent = `Paired "${result.device.name}". The device token is only shown once: ${result.deviceToken}`;
+      note.replaceChildren();
+      note.append(document.createTextNode(`Paired "${result.device.name}". The device token is only shown once: `));
+      const tokenEl = document.createElement('code');
+      tokenEl.className = 'code';
+      tokenEl.style.userSelect = 'all';
+      tokenEl.style.wordBreak = 'break-all';
+      tokenEl.textContent = result.deviceToken;
+      note.append(tokenEl);
+      const copyBtn = document.createElement('button');
+      copyBtn.type = 'button';
+      copyBtn.className = 'btn compact';
+      copyBtn.textContent = 'Copy device token';
+      copyBtn.style.marginLeft = '8px';
+      copyBtn.addEventListener('click', async () => {
+        try {
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            await navigator.clipboard.writeText(result.deviceToken);
+          } else {
+            const ta = document.createElement('textarea');
+            ta.value = result.deviceToken;
+            ta.style.position = 'fixed';
+            ta.style.opacity = '0';
+            document.body.append(ta);
+            ta.select();
+            document.execCommand('copy');
+            ta.remove();
+          }
+          const n = result.deviceToken.length;
+          toast(`Device token copied (${n} characters).`);
+          copyBtn.textContent = 'Copied';
+          setTimeout(() => { copyBtn.textContent = 'Copy device token'; }, 2000);
+        } catch (error) {
+          toast(`Copy failed: ${error.message}`, true);
+        }
+      });
+      note.append(copyBtn);
       note.hidden = false;
       $('pair-form').hidden = true;
       $('pairing-code').textContent = '';

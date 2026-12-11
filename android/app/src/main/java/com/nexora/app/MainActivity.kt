@@ -115,6 +115,7 @@ class MainActivity : Activity() {
                     val result = ApiClient.pair(url, pairing, uid, devName)
                     Prefs.serverUrl = url
                     Prefs.deviceToken = result.deviceToken
+                    Prefs.deviceId = result.deviceId
                     Prefs.deviceName = devName
                     Prefs.deviceUid = uid
                     Prefs.authFailed = false
@@ -182,6 +183,32 @@ class MainActivity : Activity() {
         termuxBtn.setOnClickListener {
             val opened = TermuxBridge.openTermux(this)
             Logger.log(if (opened) "Termux opened" else "Termux is not installed")
+        }
+
+        val copyTokenBtn = Button(this).apply { text = "Copy device token (secure transfer)" }
+        copyTokenBtn.setOnClickListener {
+            val token = Prefs.deviceToken
+            if (token.isBlank()) {
+                Logger.log("No device token available")
+                return@setOnClickListener
+            }
+            val clipboard = getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+            if (clipboard == null) {
+                Logger.log("Clipboard is not available on this device")
+                return@setOnClickListener
+            }
+            clipboard.setPrimaryClip(android.content.ClipData.newPlainText("nexora-device-token", token))
+            // Verify the full token reached the clipboard (length only, never the value).
+            val copied = clipboard.primaryClip?.getItemAt(0)?.text?.toString() ?: ""
+            if (copied.length != token.length) {
+                val msg = "Copy failed: clipboard has ${copied.length} of ${token.length} characters"
+                Logger.log(msg)
+                android.widget.Toast.makeText(this, msg, android.widget.Toast.LENGTH_LONG).show()
+            } else {
+                val msg = "Device token copied (${token.length} characters)"
+                Logger.log(msg)
+                android.widget.Toast.makeText(this, msg, android.widget.Toast.LENGTH_SHORT).show()
+            }
         }
 
         val smsBtn = Button(this).apply { text = "Turn SMS sync on/off" }
@@ -253,6 +280,7 @@ class MainActivity : Activity() {
         layout.addView(permissionText)
         layout.addView(grantBtn)
         layout.addView(termuxBtn)
+        layout.addView(copyTokenBtn)
         layout.addView(smsBtn)
         layout.addView(scroll)
         setContentView(layout)
