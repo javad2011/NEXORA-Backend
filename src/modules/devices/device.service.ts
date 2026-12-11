@@ -1015,6 +1015,52 @@ export function createDeviceService(deps: DeviceServiceDeps) {
     return toPublicTerminalRun(row);
   }
 
+  async function cancelTerminalRun(ownerId: string, runId: string, meta?: RequestMeta): Promise<PublicTerminalRun> {
+    const existing = (
+      await db
+        .select()
+        .from(terminalRuns)
+        .where(and(eq(terminalRuns.ownerId, ownerId), eq(terminalRuns.id, runId)))
+        .limit(1)
+    )[0] as typeof terminalRuns.$inferSelect | undefined;
+    if (!existing) {
+      throw notFound('Terminal run not found');
+    }
+    if (existing.status === 'completed' || existing.status === 'failed' || existing.status === 'cancelled') {
+      throw conflict('terminal_finished', 'This terminal run has already finished');
+    }
+    const now = new Date();
+    const updated = await db
+      .update(terminalRuns)
+      .set({ status: 'cancelled', completedAt: now })
+      .where(and(eq(terminalRuns.ownerId, ownerId), eq(terminalRuns.id, runId)))
+      .returning();
+    const row = updated[0] as typeof terminalRuns.$inferSelect;
+    if (existing.commandId) {
+      await db
+        .update(deviceCommands)
+        .set({ status: 'cancelled', updatedAt: now, completedAt: now })
+        .where(and(eq(deviceCommands.ownerId, ownerId), eq(deviceCommands.id, existing.commandId)));
+    }
+    const device = (
+      await db.select().from(devices).where(eq(devices.id, existing.deviceId)).limit(1)
+    )[0];
+    if (device) {
+      await audit.record({
+        action: 'device.terminal_command_cancelled',
+        ownerId,
+        ipAddress: meta?.ipAddress ?? null,
+        userAgent: meta?.userAgent ?? null,
+        metadata: { deviceId: existing.deviceId, runId, commandId: existing.commandId },
+      });
+      await recordEvent(ownerId, device, 'command_cancelled', `Terminal command cancelled: ${existing.command}`, {
+        runId,
+        commandId: existing.commandId,
+      });
+    }
+    return toPublicTerminalRun(row);
+  }
+
   // Called by the paired device when Termux returns the execution result.
   async function reportTerminalResult(
     ownerId: string,
@@ -1367,6 +1413,7 @@ export function createDeviceService(deps: DeviceServiceDeps) {
     queueTerminalCommand,
     listTerminalRuns,
     getTerminalRun,
+    cancelTerminalRun,
     reportTerminalResult,
     ingestSms,
     listSms,

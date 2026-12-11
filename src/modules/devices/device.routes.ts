@@ -169,9 +169,18 @@ export function registerDeviceRoutes(app: FastifyInstance, deps: DeviceRoutesDep
 
   app.get('/api/v1/devices/:id/terminal/:runId', protectedRoute(deps.authenticate), async (request) => {
     const { ownerId } = requireAuth(request);
-    deviceParamSchema.parse(request.params);
+    const params = deviceParamSchema.parse(request.params);
     const runId = (request.params as { runId?: string }).runId ?? '';
+    await deps.devices.getDevice(ownerId, params.id);
     return deps.devices.getTerminalRun(ownerId, runId);
+  });
+
+  app.delete('/api/v1/devices/:id/terminal/:runId', protectedRoute(deps.authenticate, strictLimit), async (request) => {
+    const { ownerId } = requireAuth(request);
+    const params = deviceParamSchema.parse(request.params);
+    const runId = (request.params as { runId?: string }).runId ?? '';
+    await deps.devices.getDevice(ownerId, params.id);
+    return deps.devices.cancelTerminalRun(ownerId, runId, getRequestMeta(request));
   });
 
   // The device reports the real Termux result here (stdout, stderr, exit code).

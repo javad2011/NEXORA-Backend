@@ -127,8 +127,7 @@ export const activityQuerySchema = z
 export const deviceParamSchema = z
   .object({
     id: deviceIdSchema,
-  })
-  .strict();
+  });
 
 export type PairDeviceBody = z.output<typeof pairDeviceBodySchema>;
 export type RenameDeviceBody = z.output<typeof renameDeviceBodySchema>;
