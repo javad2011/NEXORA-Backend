@@ -30,6 +30,7 @@ class MainActivity : Activity() {
     private lateinit var reconnectText: TextView
     private lateinit var termuxText: TextView
     private lateinit var smsText: TextView
+    private lateinit var flashlightText: TextView
     private lateinit var permissionText: TextView
     private lateinit var logText: TextView
     private val handler = Handler(Looper.getMainLooper())
@@ -171,6 +172,7 @@ class MainActivity : Activity() {
         reconnectText = label("RECONNECTION ATTEMPTS", "0")
         termuxText = label("TERMUX", "checking…")
         smsText = label("SMS SYNC", "off")
+        flashlightText = label("FLASHLIGHT", "unknown")
         permissionText = TextView(this).apply { textSize = 13f; setTextColor(Color.LTGRAY) }
 
         val grantBtn = Button(this).apply { text = "Grant missing permissions" }
@@ -233,6 +235,21 @@ class MainActivity : Activity() {
         layout.addView(reconnectText)
         layout.addView(termuxText)
         layout.addView(smsText)
+        layout.addView(flashlightText)
+        val flashlightRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val flashOnBtn = Button(this).apply { text = "Flashlight ON" }
+        flashOnBtn.setOnClickListener {
+            try { DeviceControl.setFlashlight(this, true); Logger.log("Flashlight turned on") } catch (e: Exception) { Logger.log("Flashlight failed: ${e.message}") }
+            updateStatus()
+        }
+        val flashOffBtn = Button(this).apply { text = "Flashlight OFF" }
+        flashOffBtn.setOnClickListener {
+            try { DeviceControl.setFlashlight(this, false); Logger.log("Flashlight turned off") } catch (e: Exception) { Logger.log("Flashlight failed: ${e.message}") }
+            updateStatus()
+        }
+        flashlightRow.addView(flashOnBtn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        flashlightRow.addView(flashOffBtn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        layout.addView(flashlightRow)
         layout.addView(permissionText)
         layout.addView(grantBtn)
         layout.addView(termuxBtn)
@@ -285,6 +302,11 @@ class MainActivity : Activity() {
             !Prefs.smsEnabled -> "off"
             !SmsSync.hasPermission(this) -> "on, permission missing"
             else -> "on"
+        }
+        flashlightText.text = "FLASHLIGHT: " + when (DeviceControl.flashlightState()) {
+            null -> "unknown"
+            true -> "ON"
+            false -> "OFF"
         }
         smsText.setTextColor(AppStatus.colorFor(if (Prefs.smsEnabled && SmsSync.hasPermission(this)) "connected" else "disconnected"))
         permissionText.text = permissionSummary()

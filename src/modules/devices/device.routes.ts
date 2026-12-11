@@ -14,8 +14,12 @@ import {
   queueCommandBodySchema,
   renameDeviceBodySchema,
   smsIngestBodySchema,
+  smsProgressBodySchema,
+  smsSyncRequestSchema,
   smsToggleBodySchema,
+  terminalActionBodySchema,
   terminalCommandBodySchema,
+  terminalProgressBodySchema,
   terminalResultBodySchema,
 } from './device.schemas.js';
 import type { DeviceEventBus } from './event-bus.js';
@@ -173,6 +177,24 @@ export function registerDeviceRoutes(app: FastifyInstance, deps: DeviceRoutesDep
     return deps.devices.reportTerminalResult(device.ownerId, device.id, body);
   });
 
+  app.post('/api/v1/devices/:id/terminal/actions', protectedRoute(deps.authenticate, strictLimit), async (request, reply) => {
+    const { ownerId } = requireAuth(request);
+    const params = deviceParamSchema.parse(request.params);
+    const body = terminalActionBodySchema.parse(request.body ?? {});
+    const run = await deps.devices.queueTerminalAction(ownerId, params.id, body, getRequestMeta(request));
+    return reply.status(202).send(run);
+  });
+
+  app.post('/api/v1/devices/terminal/:runId/progress', async (request) => {
+    const device = await deps.devices.authenticateDevice(readDeviceToken(request));
+    if (!device) {
+      throw unauthorized('invalid_device_token', 'Invalid or revoked device token');
+    }
+    const runId = (request.params as { runId?: string }).runId ?? '';
+    const body = terminalProgressBodySchema.parse(request.body ?? {});
+    return deps.devices.reportTerminalProgress(device.ownerId, device.id, runId, body);
+  });
+
   // ---- SMS: owner-consented sync ---------------------------------------------
 
   app.get('/api/v1/devices/:id/sms', protectedRoute(deps.authenticate), async (request) => {
@@ -196,6 +218,29 @@ export function registerDeviceRoutes(app: FastifyInstance, deps: DeviceRoutesDep
     }
     const body = smsIngestBodySchema.parse(request.body ?? {});
     return deps.devices.ingestSms(device.ownerId, device.id, device.smsEnabled, body);
+  });
+
+  app.post('/api/v1/devices/sms/progress', async (request) => {
+    const device = await deps.devices.authenticateDevice(readDeviceToken(request));
+    if (!device) {
+      throw unauthorized('invalid_device_token', 'Invalid or revoked device token');
+    }
+    const body = smsProgressBodySchema.parse(request.body ?? {});
+    return deps.devices.reportSmsProgress(device.ownerId, device.id, body);
+  });
+
+  app.get('/api/v1/devices/:id/sms/status', protectedRoute(deps.authenticate), async (request) => {
+    const { ownerId } = requireAuth(request);
+    const params = deviceParamSchema.parse(request.params);
+    return deps.devices.getSmsSyncStatus(ownerId, params.id);
+  });
+
+  app.post('/api/v1/devices/:id/sms/sync', protectedRoute(deps.authenticate, strictLimit), async (request, reply) => {
+    const { ownerId } = requireAuth(request);
+    const params = deviceParamSchema.parse(request.params);
+    const body = smsSyncRequestSchema.parse(request.body ?? {});
+    const result = await deps.devices.requestSmsSync(ownerId, params.id, body.mode, getRequestMeta(request));
+    return reply.status(202).send(result);
   });
 
   app.get('/api/v1/overview', protectedRoute(deps.authenticate), async (request) => {

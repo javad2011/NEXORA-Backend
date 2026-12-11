@@ -118,6 +118,14 @@ object DeviceControl {
         }
     }
 
+    fun ensureTorchListener(context: Context) {
+        try {
+            val manager = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
+            registerTorchListener(context, manager)
+        } catch (_: Exception) {
+        }
+    }
+
     fun setFlashlight(context: Context, on: Boolean): JSONObject {
         if (!hasPermission(context, Manifest.permission.CAMERA)) {
             throw IllegalStateException("Camera permission is not granted. Open NEXORA, tap Grant missing permissions, then try again.")

@@ -486,6 +486,20 @@ async function loadTerminal(quiet = false) {
       }
     }
     const outputs = runs.runs.map((run) => run.status);
+    const latestDownload = runs.runs.find((run) => run.action === 'download');
+    if (latestDownload && $('term-download-status')) {
+      const statusNode = $('term-download-status');
+      if (latestDownload.status === 'completed') {
+        statusNode.textContent = `Download finished: ${latestDownload.destination || 'file saved'}${latestDownload.bytesDownloaded ? ` (${latestDownload.bytesDownloaded} bytes)` : ''}`;
+        statusNode.className = 'note';
+      } else if (latestDownload.status === 'failed') {
+        statusNode.textContent = `Download failed: ${latestDownload.errorMessage || 'unknown error'}`;
+        statusNode.className = 'note bad';
+      } else {
+        statusNode.textContent = `Downloading to ${latestDownload.destination || 'the selected folder'}… (${latestDownload.status})`;
+        statusNode.className = 'note';
+      }
+    }
     if (outputs.some((status) => status === 'pending' || status === 'dispatched' || status === 'running')) {
       setTimeout(() => { if (state.activeView === 'terminal' && !$('app-view').hidden) loadTerminal(true); }, 2000);
     }
@@ -512,6 +526,9 @@ function showRun(run, pinned = false) {
   const parts = [];
   parts.push(`$ ${run.command}`);
   parts.push(`status: ${run.status}${run.exitCode === null || run.exitCode === undefined ? '' : ` · exit code ${run.exitCode}`}`);
+  if (run.destination) parts.push(`destination: ${run.destination}`);
+  if (run.progressPercent !== null && run.progressPercent !== undefined) parts.push(`progress: ${run.progressPercent}%`);
+  if (run.bytesDownloaded !== null && run.bytesDownloaded !== undefined) parts.push(`downloaded: ${run.bytesDownloaded}${run.bytesTotal ? ' / ' + run.bytesTotal : ''} bytes`);
   if (run.stdout) parts.push(`\n--- stdout ---\n${run.stdout}`);
   if (run.stderr) parts.push(`\n--- stderr ---\n${run.stderr}`);
   if (run.errorMessage) parts.push(`\n--- error ---\n${run.errorMessage}`);
@@ -540,6 +557,28 @@ async function runTerminal() {
   }
 }
 
+async function runTerminalAction(action, payload) {
+  const device = selectedDevice('terminal-device');
+  if (!device) return toast('Select a device first.', true);
+  try {
+    const run = await apiCall(`/devices/${device.id}/terminal/actions`, { method: 'POST', body: { action, ...payload } });
+    terminalSelectedRunId = run.id;
+    $('terminal-output').textContent = `$ ${run.command}\nstatus: ${run.status}\nWaiting for the phone and Termux to return output…`;
+    if (action === 'download') {
+      $('term-download-status').textContent = `Downloading to ${run.destination || 'the selected folder'}…`;
+      $('term-download-status').className = 'note';
+    }
+    toast('Command queued. It runs when the phone collects the queue.');
+    setTimeout(() => { if (state.activeView === 'terminal') loadTerminal(true); }, 1500);
+  } catch (error) {
+    toast(error.message, true);
+    if (action === 'download') {
+      $('term-download-status').textContent = `Could not start the download: ${error.message}`;
+      $('term-download-status').className = 'note bad';
+    }
+  }
+}
+
 // ---- SMS ---------------------------------------------------------------------
 
 async function loadSms(quiet = false) {
@@ -555,6 +594,20 @@ async function loadSms(quiet = false) {
   }
   const fresh = deviceCache.find((item) => item.id === device.id) ?? device;
   $('sms-state').textContent = `Sync switch: ${fresh.smsEnabled ? 'ON' : 'OFF'} · SMS permission on phone: ${fresh.smsPermission ? 'granted' : 'not granted'} · last sync: ${fmt(fresh.smsLastSyncedAt)}`;
+  try {
+    const status = await apiCall(`/devices/${device.id}/sms/status`);
+    const progress = $('sms-progress');
+    progress.replaceChildren(
+      activityRow('Sync status', status.status),
+      activityRow('Messages on phone', String(status.total ?? 0)),
+      activityRow('Synced to server', String(status.syncedCount ?? 0)),
+      activityRow('Authentication codes skipped', String(status.otpFiltered ?? 0)),
+      activityRow('Last sync', fmt(status.lastSyncedAt)),
+      activityRow('Started', fmt(status.startedAt)),
+      activityRow('Completed', fmt(status.completedAt)),
+    );
+    if (status.error) progress.append(activityRow('Last error', status.error, 'bad'));
+  } catch { /* status endpoint may be unavailable on older servers */ }
   try {
     const data = await apiCall(`/devices/${device.id}/sms?limit=100`);
     const list = $('sms-list');
@@ -756,8 +809,10 @@ function prependLive(event) {
 
 function renderLiveStatus() {
   const status = $('live-status');
-  status.textContent = state.sse ? 'connected' : 'disconnected';
+  status.textContent = state.sse ? 'live' : 'polling (fallback)';
   status.className = `pill ${state.sse ? 'ok' : 'warn'}`;
+  const updated = $('live-updated');
+  if (updated) updated.textContent = state.sse ? `Last update: ${new Date().toLocaleTimeString()}` : 'Live stream is down. The dashboard falls back to polling every 5 seconds.';
 }
 
 function startLive() {
@@ -791,8 +846,23 @@ function startLive() {
         if (eventName === 'device-event' && data) {
           try {
             const event = JSON.parse(data);
-            prependLive(event);
-            if (state.activeView === 'overview') loadOverview();
+            if (event.type === 'state' && event.metadata && event.metadata.device) {
+              const device = event.metadata.device;
+              const index = deviceCache.findIndex((item) => item.id === device.id);
+              if (index >= 0) deviceCache[index] = device;
+              else deviceCache.push(device);
+              if (state.activeView === 'devices') loadControl(true);
+              if (state.activeView === 'connection') {
+                renderServiceState(deviceCache.find((item) => item.id === selectedDevice('conn-device')?.id) ?? null);
+                loadConnection(true);
+              }
+              if (state.activeView === 'sms') loadSms(true);
+              if (state.activeView === 'terminal') loadTerminal(true);
+              if (state.activeView === 'overview') loadOverview();
+            } else {
+              prependLive(event);
+              if (state.activeView === 'overview') loadOverview();
+            }
           } catch { /* ignore */ }
         }
       }
@@ -971,6 +1041,15 @@ function wireApp() {
   $('terminal-device').addEventListener('change', () => loadTerminal());
   $('terminal-form').addEventListener('submit', (event) => { event.preventDefault(); runTerminal(); });
   $('terminal-device').addEventListener('change', () => { terminalSelectedRunId = null; });
+  $('term-list').addEventListener('click', () => runTerminalAction('list', { path: $('term-path').value.trim() || '/sdcard/Download' }));
+  $('term-mkdir').addEventListener('click', () => runTerminalAction('mkdir', { path: $('term-path').value.trim() || '/sdcard/Download/new-folder' }));
+  $('term-copy').addEventListener('click', () => runTerminalAction('copy', { from: $('term-from').value.trim(), to: $('term-to').value.trim() }));
+  $('term-move').addEventListener('click', () => runTerminalAction('move', { from: $('term-from').value.trim(), to: $('term-to').value.trim() }));
+  $('term-download').addEventListener('click', () => runTerminalAction('download', {
+    url: $('term-url').value.trim(),
+    directory: $('term-dir').value.trim() || '/sdcard/Download',
+    filename: $('term-name').value.trim() || undefined,
+  }));
 
   // SMS
   $('refresh-sms').addEventListener('click', () => loadSms());
@@ -980,8 +1059,21 @@ function wireApp() {
   $('sms-sync-now').addEventListener('click', async () => {
     const device = selectedDevice('sms-device');
     if (!device) return toast('Select a device first.', true);
-    await queueCommand(device.id, 'sync_sms');
-    toast('Sync requested. The phone runs it on the next connection.');
+    try {
+      await apiCall(`/devices/${device.id}/sms/sync`, { method: 'POST', body: { mode: 'incremental' } });
+      toast('New-message sync requested. The phone runs it on the next connection.');
+      await loadSms();
+    } catch (error) { toast(error.message, true); }
+  });
+  $('sms-full-sync').addEventListener('click', async () => {
+    const device = selectedDevice('sms-device');
+    if (!device) return toast('Select a device first.', true);
+    if (!confirm(`Run a full historical SMS sync on "${device.name}"? Authentication codes are never stored.`)) return;
+    try {
+      await apiCall(`/devices/${device.id}/sms/sync`, { method: 'POST', body: { mode: 'full' } });
+      toast('Full historical sync requested. It runs in batches; progress appears below.');
+      await loadSms();
+    } catch (error) { toast(error.message, true); }
   });
 
   // Connection

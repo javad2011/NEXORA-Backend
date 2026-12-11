@@ -10,6 +10,8 @@ import type { RequestMeta } from '../../shared/request-meta.js';
 import type { AuditService } from '../audit/audit.service.js';
 import type { HeartbeatBody, PairDeviceBody, SmsIngestBody, TerminalResultBody } from './device.schemas.js';
 import { parseCommandPayload } from './commands.js';
+import { buildTerminalAction, type TerminalActionInput } from './terminal-actions.js';
+import { isOtpMessage } from './otp.js';
 import type { DeviceEvent, DeviceEventBus } from './event-bus.js';
 
 type DeviceRow = typeof devices.$inferSelect;
@@ -64,6 +66,14 @@ export interface PublicDevice {
   smsEnabled: boolean;
   smsPermission: boolean;
   smsLastSyncedAt: string | null;
+  smsSyncStatus: string;
+  smsSyncTotal: number;
+  smsSyncedCount: number;
+  smsOtpFiltered: number;
+  smsSyncError: string | null;
+  smsSyncStartedAt: string | null;
+  smsSyncCompletedAt: string | null;
+  flashlightUpdatedAt: string | null;
   lastSeenAt: string | null;
   pairedAt: string;
   revokedAt: string | null;
@@ -90,6 +100,11 @@ export interface PublicTerminalRun {
   deviceId: string;
   commandId: string | null;
   command: string;
+  action: string;
+  destination: string | null;
+  bytesTotal: number | null;
+  bytesDownloaded: number | null;
+  progressPercent: number | null;
   status: string;
   exitCode: number | null;
   stdout: string | null;
@@ -165,6 +180,14 @@ export function createDeviceService(deps: DeviceServiceDeps) {
       smsEnabled: row.smsEnabled,
       smsPermission: row.smsPermission,
       smsLastSyncedAt: row.smsLastSyncedAt?.toISOString() ?? null,
+      smsSyncStatus: row.smsSyncStatus,
+      smsSyncTotal: row.smsSyncTotal,
+      smsSyncedCount: row.smsSyncedCount,
+      smsOtpFiltered: row.smsOtpFiltered,
+      smsSyncError: row.smsSyncError,
+      smsSyncStartedAt: row.smsSyncStartedAt?.toISOString() ?? null,
+      smsSyncCompletedAt: row.smsSyncCompletedAt?.toISOString() ?? null,
+      flashlightUpdatedAt: row.flashlightUpdatedAt?.toISOString() ?? null,
       lastSeenAt: row.lastSeenAt?.toISOString() ?? null,
       pairedAt: row.pairedAt.toISOString(),
       revokedAt: row.revokedAt?.toISOString() ?? null,
@@ -179,6 +202,11 @@ export function createDeviceService(deps: DeviceServiceDeps) {
       deviceId: row.deviceId,
       commandId: row.commandId,
       command: row.command,
+      action: row.action,
+      destination: row.destination,
+      bytesTotal: row.bytesTotal ?? null,
+      bytesDownloaded: row.bytesDownloaded ?? null,
+      progressPercent: row.progressPercent ?? null,
       status: row.status,
       exitCode: row.exitCode,
       stdout: row.stdout,
@@ -488,6 +516,17 @@ export function createDeviceService(deps: DeviceServiceDeps) {
     if (input.serviceRunning !== undefined) changes.serviceRunning = input.serviceRunning;
     if (input.permissions !== undefined) changes.permissions = input.permissions;
     if (input.smsPermission !== undefined) changes.smsPermission = input.smsPermission;
+    const smsSync = (input as { smsSync?: Record<string, unknown> }).smsSync;
+    if (smsSync && typeof smsSync === 'object') {
+      if (typeof smsSync.status === 'string') changes.smsSyncStatus = smsSync.status;
+      if (typeof smsSync.total === 'number') changes.smsSyncTotal = smsSync.total;
+      if (typeof smsSync.syncedCount === 'number') changes.smsSyncedCount = smsSync.syncedCount;
+      if (typeof smsSync.otpFiltered === 'number') changes.smsOtpFiltered = smsSync.otpFiltered;
+      if (typeof smsSync.error === 'string') changes.smsSyncError = smsSync.error;
+      if (smsSync.completed === true) changes.smsSyncCompletedAt = now;
+      if (smsSync.status === 'running') changes.smsSyncStartedAt = now;
+    }
+    if (input.flashlightOn !== undefined) changes.flashlightUpdatedAt = now;
     if (input.installedApps !== undefined) {
       changes.installedApps = input.installedApps;
       changes.appsReportedAt = now;
@@ -569,6 +608,15 @@ export function createDeviceService(deps: DeviceServiceDeps) {
     }
 
     const device = toPublicDevice(row);
+    bus.publish(ownerId, {
+      id: Number(row.id.slice(0, 8).replace(/[^0-9]/g, '')) || Date.now(),
+      deviceId: row.id,
+      deviceName: row.name,
+      type: 'state',
+      message: 'Device state updated',
+      metadata: { device },
+      createdAt: now.toISOString(),
+    });
     return { ...device, pendingCommands };
   }
 
@@ -796,6 +844,18 @@ export function createDeviceService(deps: DeviceServiceDeps) {
     const device = (
       await db.select().from(devices).where(eq(devices.id, deviceId)).limit(1)
     )[0];
+    if (device && input.status !== 'running' && existing.type === 'set_flashlight' && input.result?.on !== undefined) {
+      try {
+        await db
+          .update(devices)
+          .set({
+            flashlightOn: Boolean(input.result.on),
+            flashlightUpdatedAt: new Date(),
+            updatedAt: new Date(),
+          })
+          .where(eq(devices.id, deviceId));
+      } catch { /* keep command result anyway */ }
+    }
     if (device && input.status === 'running') {
       await recordEvent(ownerId, device, 'command_running', `Command running: ${existing.type}`, {
         commandId,
@@ -858,7 +918,7 @@ export function createDeviceService(deps: DeviceServiceDeps) {
       ownerId,
       deviceId,
       'exec_termux',
-      { command, runId: run.id },
+      { command, runId: run.id, action: 'command', destination: null },
       ownerId,
       meta,
     );
@@ -975,7 +1035,7 @@ export function createDeviceService(deps: DeviceServiceDeps) {
     deviceId: string,
     smsEnabled: boolean,
     input: SmsIngestBody,
-  ): Promise<{ stored: number; received: number }> {
+  ): Promise<{ stored: number; received: number; totalStored: number; otpFiltered: number; complete: boolean }> {
     if (!smsEnabled) {
       throw forbidden('sms_sync_disabled', 'SMS sync is disabled for this device');
     }
@@ -983,10 +1043,18 @@ export function createDeviceService(deps: DeviceServiceDeps) {
     if (!device) {
       throw notFound('Device not found');
     }
+    const mode = input.mode === 'full' ? 'full' : 'incremental';
+    const complete = input.complete === true;
+    let otpFiltered = 0;
     let stored = 0;
     for (const message of input.messages) {
       const receivedAt = new Date(message.receivedAt);
       if (Number.isNaN(receivedAt.getTime())) {
+        continue;
+      }
+      // Never store one-time passwords, even if an older app build sends them.
+      if (isOtpMessage(message.sender, message.body)) {
+        otpFiltered += 1;
         continue;
       }
       const context = smsContext(deviceId);
@@ -1007,14 +1075,57 @@ export function createDeviceService(deps: DeviceServiceDeps) {
         stored += 1;
       }
     }
-    await db
-      .update(devices)
-      .set({ smsLastSyncedAt: new Date(), smsPermission: true, updatedAt: new Date() })
-      .where(eq(devices.id, deviceId));
+    const smsRows = await db.select().from(smsMessages).where(eq(smsMessages.deviceId, deviceId));
+    const totalStored = smsRows.length;
+    const now = new Date();
+    const changes: Partial<typeof devices.$inferInsert> = {
+      smsLastSyncedAt: now,
+      smsPermission: true,
+      smsSyncedCount: totalStored,
+      smsOtpFiltered: device.smsOtpFiltered + otpFiltered,
+      smsSyncStatus: complete ? 'complete' : 'running',
+      updatedAt: now,
+    };
+    if (complete) changes.smsSyncCompletedAt = now;
+    if (mode === 'full' && !device.smsSyncStartedAt) changes.smsSyncStartedAt = now;
+    await db.update(devices).set(changes).where(eq(devices.id, deviceId));
     if (stored > 0) {
-      await recordEvent(ownerId, device, 'sms_synced', `SMS synced: ${stored} new message(s)`, { stored });
+      await recordEvent(ownerId, device, 'sms_synced', `SMS synced: ${stored} new message(s)`, { stored, otpFiltered, mode });
     }
-    return { stored, received: input.messages.length };
+    return {
+      stored,
+      received: input.messages.length,
+      totalStored,
+      otpFiltered,
+      complete,
+    };
+  }
+
+  async function getSmsSyncStatus(ownerId: string, deviceId: string): Promise<{
+    enabled: boolean;
+    permission: boolean;
+    status: string;
+    total: number;
+    syncedCount: number;
+    otpFiltered: number;
+    error: string | null;
+    lastSyncedAt: string | null;
+    startedAt: string | null;
+    completedAt: string | null;
+  }> {
+    const device = await getDevice(ownerId, deviceId);
+    return {
+      enabled: device.smsEnabled,
+      permission: device.smsPermission,
+      status: device.smsSyncStatus,
+      total: device.smsSyncTotal,
+      syncedCount: device.smsSyncedCount,
+      otpFiltered: device.smsOtpFiltered,
+      error: device.smsSyncError,
+      lastSyncedAt: device.smsLastSyncedAt,
+      startedAt: device.smsSyncStartedAt,
+      completedAt: device.smsSyncCompletedAt,
+    };
   }
 
   async function listSms(ownerId: string, deviceId: string, limit: number): Promise<PublicSmsMessage[]> {
@@ -1044,6 +1155,110 @@ export function createDeviceService(deps: DeviceServiceDeps) {
         syncedAt: row.createdAt.toISOString(),
       };
     });
+  }
+
+  async function requestSmsSync(
+    ownerId: string,
+    deviceId: string,
+    mode: 'full' | 'incremental',
+    meta?: RequestMeta,
+  ): Promise<{ device: PublicDevice; command: PublicCommand }> {
+    const device = await requireActiveDevice(ownerId, deviceId);
+    await db
+      .update(devices)
+      .set({
+        smsSyncStatus: 'running',
+        smsSyncTotal: mode === 'full' ? 0 : device.smsSyncTotal,
+        smsSyncedCount: mode === 'full' ? 0 : device.smsSyncedCount,
+        smsSyncError: null,
+        smsSyncStartedAt: new Date(),
+        smsSyncCompletedAt: null,
+        updatedAt: new Date(),
+      })
+      .where(eq(devices.id, device.id));
+    const command = await queueCommand(ownerId, deviceId, 'sync_sms', { mode }, ownerId, meta);
+    await audit.record({
+      action: 'device.sms_sync_requested',
+      ownerId,
+      ipAddress: meta?.ipAddress ?? null,
+      userAgent: meta?.userAgent ?? null,
+      metadata: { deviceId, mode, commandId: command.id },
+    });
+    const updated = (await db.select().from(devices).where(eq(devices.id, device.id)).limit(1))[0] as DeviceRow;
+    return { device: toPublicDevice(updated), command };
+  }
+
+  async function reportSmsProgress(
+    ownerId: string,
+    deviceId: string,
+    input: { status?: string; total?: number; syncedCount?: number; otpFiltered?: number; error?: string; complete?: boolean },
+  ): Promise<{ ok: true }> {
+    const device = (await db.select().from(devices).where(eq(devices.id, deviceId)).limit(1))[0];
+    if (!device) throw notFound('Device not found');
+    const now = new Date();
+    const changes: Partial<typeof devices.$inferInsert> = { updatedAt: now, smsPermission: true };
+    if (typeof input.status === 'string') changes.smsSyncStatus = input.status;
+    if (typeof input.total === 'number') changes.smsSyncTotal = input.total;
+    if (typeof input.syncedCount === 'number') changes.smsSyncedCount = input.syncedCount;
+    if (typeof input.otpFiltered === 'number') changes.smsOtpFiltered = input.otpFiltered + device.smsOtpFiltered;
+    if (typeof input.error === 'string') changes.smsSyncError = input.error;
+    if (input.complete === true) {
+      changes.smsSyncStatus = 'complete';
+      changes.smsSyncCompletedAt = now;
+    }
+    await db.update(devices).set(changes).where(eq(devices.id, deviceId));
+    return { ok: true };
+  }
+
+  async function queueTerminalAction(
+    ownerId: string,
+    deviceId: string,
+    input: TerminalActionInput,
+    meta?: RequestMeta,
+  ): Promise<PublicTerminalRun> {
+    const built = buildTerminalAction(input);
+    const run = await queueTerminalCommand(ownerId, deviceId, built.command, meta);
+    await db
+      .update(terminalRuns)
+      .set({ action: built.action, destination: built.destination })
+      .where(eq(terminalRuns.id, run.id));
+    // Carry the action and destination in the command payload so the phone can
+    // report download progress while the Termux command is still running.
+    const runRow = (await db.select().from(terminalRuns).where(eq(terminalRuns.id, run.id)).limit(1))[0] as typeof terminalRuns.$inferSelect;
+    if (runRow.commandId) {
+      await db
+        .update(deviceCommands)
+        .set({ payload: { command: built.command, runId: run.id, action: built.action, destination: built.destination } })
+        .where(eq(deviceCommands.id, runRow.commandId));
+    }
+    const updated = (await db.select().from(terminalRuns).where(eq(terminalRuns.id, run.id)).limit(1))[0] as typeof terminalRuns.$inferSelect;
+    return toPublicTerminalRun(updated);
+  }
+
+  async function reportTerminalProgress(
+    ownerId: string,
+    deviceId: string,
+    runId: string,
+    input: { bytesDownloaded?: number; bytesTotal?: number; percent?: number; status?: string },
+  ): Promise<PublicTerminalRun> {
+    const existing = (
+      await db
+        .select()
+        .from(terminalRuns)
+        .where(and(eq(terminalRuns.ownerId, ownerId), eq(terminalRuns.deviceId, deviceId), eq(terminalRuns.id, runId)))
+        .limit(1)
+    )[0] as typeof terminalRuns.$inferSelect | undefined;
+    if (!existing) {
+      throw notFound('Terminal run not found');
+    }
+    const now = new Date();
+    const changes: Partial<typeof terminalRuns.$inferInsert> = { status: input.status ?? existing.status };
+    if (typeof input.bytesDownloaded === 'number') changes.bytesDownloaded = input.bytesDownloaded;
+    if (typeof input.bytesTotal === 'number') changes.bytesTotal = input.bytesTotal;
+    if (typeof input.percent === 'number') changes.progressPercent = Math.max(0, Math.min(100, Math.round(input.percent)));
+    if (input.status === 'running' && !existing.startedAt) changes.startedAt = now;
+    const updated = await db.update(terminalRuns).set(changes).where(eq(terminalRuns.id, runId)).returning();
+    return toPublicTerminalRun(updated[0] as typeof terminalRuns.$inferSelect);
   }
 
   async function setSmsSync(
@@ -1101,6 +1316,11 @@ export function createDeviceService(deps: DeviceServiceDeps) {
     reportTerminalResult,
     ingestSms,
     listSms,
+    getSmsSyncStatus,
     setSmsSync,
+    requestSmsSync,
+    reportSmsProgress,
+    queueTerminalAction,
+    reportTerminalProgress,
   };
 }

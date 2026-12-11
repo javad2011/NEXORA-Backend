@@ -90,6 +90,7 @@ export const heartbeatBodySchema = z
     permissions: z.record(z.string(), z.unknown()).optional(),
     installedApps: z.array(installedAppSchema).max(500).optional(),
     smsPermission: z.boolean().optional(),
+    smsSync: z.record(z.string(), z.unknown()).optional(),
   })
   .passthrough();
 
@@ -189,6 +190,47 @@ export const smsIngestBodySchema = z
           .strict(),
       )
       .max(100),
+    mode: z.enum(['full', 'incremental']).default('incremental'),
+    complete: z.boolean().optional(),
+    total: z.number().int().min(0).max(1_000_000).optional(),
+  })
+  .strict();
+
+export const smsProgressBodySchema = z
+  .object({
+    status: z.enum(['idle', 'running', 'complete', 'failed']).optional(),
+    total: z.number().int().min(0).max(1_000_000).optional(),
+    syncedCount: z.number().int().min(0).max(1_000_000).optional(),
+    otpFiltered: z.number().int().min(0).max(1_000_000).optional(),
+    error: z.string().trim().max(500).optional(),
+    complete: z.boolean().optional(),
+  })
+  .strict();
+
+export const terminalProgressBodySchema = z
+  .object({
+    bytesDownloaded: z.number().int().min(0).max(10_000_000_000).optional(),
+    bytesTotal: z.number().int().min(0).max(10_000_000_000).optional(),
+    percent: z.number().int().min(0).max(100).optional(),
+    status: z.enum(['running', 'completed', 'failed']).optional(),
+  })
+  .strict();
+
+export const terminalActionBodySchema = z
+  .object({
+    action: z.enum(['list', 'mkdir', 'copy', 'move', 'download']),
+    path: z.string().trim().max(400).optional(),
+    from: z.string().trim().max(400).optional(),
+    to: z.string().trim().max(400).optional(),
+    directory: z.string().trim().max(400).optional(),
+    url: z.string().trim().max(2000).optional(),
+    filename: z.string().trim().max(120).optional(),
+  })
+  .strict();
+
+export const smsSyncRequestSchema = z
+  .object({
+    mode: z.enum(['full', 'incremental']).default('incremental'),
   })
   .strict();
 

@@ -44,7 +44,7 @@ const payloadSchemas: Record<CommandType, z.ZodType<Record<string, unknown>>> = 
   check_termux: emptyPayload,
   request_termux_setup: emptyPayload,
   request_sms_permission: emptyPayload,
-  sync_sms: emptyPayload,
+  sync_sms: z.object({ mode: z.enum(['full', 'incremental']).optional() }).strict().default({}),
   set_flashlight: z
     .object({
       on: z.boolean(),
@@ -64,6 +64,8 @@ const payloadSchemas: Record<CommandType, z.ZodType<Record<string, unknown>>> = 
     .object({
       command: z.string().min(1).max(2000),
       runId: z.string().uuid().optional(),
+      action: z.string().trim().max(40).optional(),
+      destination: z.string().trim().max(400).nullable().optional(),
     })
     .strict(),
 };

@@ -11,8 +11,8 @@ android {
         applicationId = "com.nexora.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 4
-        versionName = "3.1-phase3"
+        versionCode = 5
+        versionName = "3.2-phase4"
     }
 
     buildTypes {

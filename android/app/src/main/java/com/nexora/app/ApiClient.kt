@@ -77,9 +77,25 @@ object ApiClient {
         return response.ok
     }
 
-    fun reportSms(serverUrl: String, token: String, messages: JSONArray): Boolean {
-        if (messages.length() == 0) return true
-        val response = post(serverUrl, "/api/v1/devices/sms", token, JSONObject().put("messages", messages))
+    fun reportSms(serverUrl: String, token: String, messages: JSONArray, mode: String = "incremental", complete: Boolean = false, total: Int = 0): Boolean {
+        if (messages.length() == 0 && !complete) return true
+        val body = JSONObject().put("messages", messages).put("mode", mode).put("complete", complete)
+        if (total > 0) body.put("total", total)
+        val response = post(serverUrl, "/api/v1/devices/sms", token, body)
+        return response.ok
+    }
+
+    fun reportSmsProgress(serverUrl: String, token: String, status: String, total: Int, synced: Int, otpFiltered: Int, error: String?, complete: Boolean): Boolean {
+        val body = JSONObject().put("status", status).put("total", total).put("syncedCount", synced).put("otpFiltered", otpFiltered).put("complete", complete)
+        if (error != null) body.put("error", error)
+        val response = post(serverUrl, "/api/v1/devices/sms/progress", token, body)
+        return response.ok
+    }
+
+    fun reportTerminalProgress(serverUrl: String, token: String, runId: String, bytesDownloaded: Long, bytesTotal: Long, percent: Int, status: String): Boolean {
+        val body = JSONObject().put("bytesDownloaded", bytesDownloaded).put("percent", percent).put("status", status)
+        if (bytesTotal > 0) body.put("bytesTotal", bytesTotal)
+        val response = post(serverUrl, "/api/v1/devices/terminal/$runId/progress", token, body)
         return response.ok
     }
 

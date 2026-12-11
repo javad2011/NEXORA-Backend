@@ -43,6 +43,7 @@ class NexoraService : Service() {
             Logger.log("Foreground start failed: ${e.message}")
         }
         registerNetworkCallback()
+        DeviceControl.ensureTorchListener(this)
         AppStatus.deviceStatus = "running"
         AppStatus.serviceRunning = true
         AppStatus.connectionStatus = if (Prefs.authFailed) "auth_required" else "connecting"
@@ -369,7 +370,8 @@ class NexoraService : Service() {
                         }
                     }
                     "sync_sms" -> {
-                        outcome.result = SmsSync.sync(this)
+                        val mode = payload.optString("mode", "incremental")
+                        outcome.result = SmsSync.sync(this, mode)
                     }
                     else -> {
                         outcome.status = "failed"
@@ -406,6 +408,7 @@ class NexoraService : Service() {
             if (!sent) Outbox.queueTerminalResult(runId, "failed", null, null, null, message)
         }
     }
+
 
     private fun deviceStateReport(): JSONObject {
         val network = DeviceControl.networkSnapshot(this)
@@ -457,7 +460,7 @@ class NexoraService : Service() {
         if (now - lastSmsSyncAt < 300_000) return
         lastSmsSyncAt = now
         try {
-            SmsSync.sync(this)
+            SmsSync.sync(this, "incremental")
         } catch (e: Exception) {
             Logger.log("SMS sync failed: ${e.message}")
         }
