@@ -122,6 +122,8 @@ export const envSchema = z
     ENCRYPTION_KEY: encryptionKey,
     BOOTSTRAP_TOKEN: z.string().min(32).optional(),
     SVIX_API_KEY: z.string().min(1).optional(),
+    // splain API key for narrated explainer videos. Optional: without it the splain client is disabled.
+    SPLAIN_API_KEY: z.string().min(1).optional(),
     LOGIN_MAX_FAILURES: z.coerce.number().int().min(1).max(100).default(5),
     LOGIN_LOCKOUT_SECONDS: z.coerce.number().int().min(1).max(86_400).default(900),
     TOTP_ISSUER: z.string().min(1).max(50).default('NEXORA'),

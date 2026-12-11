@@ -1,7 +1,7 @@
 'use strict';
 
 const SESSION_KEY = 'nexora.session';
-const VIEWS = ['overview', 'devices', 'live', 'terminal', 'connection', 'sim', 'security', 'settings'];
+const VIEWS = ['overview', 'devices', 'live', 'terminal', 'connection', 'sim', 'sms', 'security', 'settings'];
 const MOBILE_VIEWS = ['overview', 'devices', 'terminal', 'live'];
 const state = {
   accessToken: null,
@@ -142,18 +142,22 @@ function switchView(name) {
   else if (name === 'settings') loadLogs();
   else if (name === 'connection') loadConnection();
   else if (name === 'sim') loadSim();
+  else if (name === 'sms') loadSms();
+  else if (name === 'device-status') loadDeviceStatus();
   else if (name === 'security') loadSecurity();
   schedulePolling(name);
 }
 
 function schedulePolling(view) {
   stopPolling();
-  if (!['devices', 'terminal', 'connection'].includes(view)) return;
+  if (!['devices', 'terminal', 'connection', 'sms', 'device-status'].includes(view)) return;
   state.pollTimer = setInterval(() => {
     if ($('app-view').hidden) return;
     if (view === 'devices') { loadControl(true); loadSms(true); }
     else if (view === 'terminal') loadTerminal(true);
     else if (view === 'connection') loadConnection(true);
+    else if (view === 'sms') loadSms(true);
+    else if (view === 'device-status') loadDeviceStatus(true);
   }, 5000);
 }
 
@@ -507,8 +511,36 @@ async function loadTerminal(quiet = false) {
     evList.replaceChildren();
     if (events.events.length === 0) evList.append(el('li', { class: 'muted', text: 'No events.' }));
     else for (const event of events.events.slice(0, 15)) evList.append(eventRow(event));
+    // Initialize xterm.js if not already initialized
+    // Initialize xterm.js terminal emulator
+    if (!state.term) {
+      const term = new (window.Terminal || function() {})({
+        cursorBlink: true,
+        cursorStyle: 'block',
+        theme: { foreground: '#d4d4d4', background: '#1e1e1e' },
+        fontFamily: 'Menlo, Monaco, Consolas, "Courier New", monospace',
+        fontSize: 13,
+        convertEol: true,
+      });
+      term.open(document.getElementById('term-js'));
+      state.term = term;
+    }
+    // Write command history to xterm.js
+    if (state.term && runs.runs.length > 0) {
+      const latest = runs.runs[runs.runs.length - 1];
+      if (latest.stdout || latest.stderr || latest.errorMessage) {
+        const output = [];
+        if (latest.stdout) output.push(latest.stdout);
+        if (latest.stderr) output.push(latest.stderr);
+        if (latest.errorMessage) output.push(latest.errorMessage);
+        state.term.write(output.join('\n'));
+      }
+      if (latest.exitCode !== null && latest.exitCode !== undefined) {
+        state.term.write(`\nExit code: ${latest.exitCode}\n`);
+      }
+    }
     if (commands.commands.length === 0 && runs.runs.length === 0) {
-      $('terminal-output').textContent = 'No command run yet.';
+      state.term.write('No command run yet.\n');
     }
   } catch (error) { toast(error.message, true); }
 }
@@ -523,17 +555,33 @@ function showRun(run, pinned = false) {
   if (!run) return;
   if (!pinned && terminalSelectedRunId) return;
   terminalSelectedRunId = pinned ? run.id : null;
-  const parts = [];
-  parts.push(`$ ${run.command}`);
-  parts.push(`status: ${run.status}${run.exitCode === null || run.exitCode === undefined ? '' : ` · exit code ${run.exitCode}`}`);
-  if (run.destination) parts.push(`destination: ${run.destination}`);
-  if (run.progressPercent !== null && run.progressPercent !== undefined) parts.push(`progress: ${run.progressPercent}%`);
-  if (run.bytesDownloaded !== null && run.bytesDownloaded !== undefined) parts.push(`downloaded: ${run.bytesDownloaded}${run.bytesTotal ? ' / ' + run.bytesTotal : ''} bytes`);
-  if (run.stdout) parts.push(`\n--- stdout ---\n${run.stdout}`);
-  if (run.stderr) parts.push(`\n--- stderr ---\n${run.stderr}`);
-  if (run.errorMessage) parts.push(`\n--- error ---\n${run.errorMessage}`);
-  if (!run.stdout && !run.stderr && !run.errorMessage) parts.push('\nWaiting for the phone and Termux to return output…');
-  $('terminal-output').textContent = parts.join('\n');
+  const timestamp = new Date().toLocaleTimeString();
+  if (state.term) {
+    const output = [];
+    output.push(`$ ${run.command}`);
+    output.push(`status: ${run.status}${run.exitCode === null || run.exitCode === undefined ? '' : ` · exit code ${run.exitCode}`}`);
+    if (run.destination) output.push(`destination: ${run.destination}`);
+    if (run.progressPercent !== null && run.progressPercent !== undefined) output.push(`progress: ${run.progressPercent}%`);
+    if (run.bytesDownloaded !== null && run.bytesDownloaded !== undefined) output.push(`downloaded: ${run.bytesDownloaded}${run.bytesTotal ? ' / ' + run.bytesTotal : ''} bytes`);
+    if (run.stdout) output.push(run.stdout);
+    if (run.stderr) output.push(run.stderr);
+    if (run.errorMessage) output.push(run.errorMessage);
+    if (!run.stdout && !run.stderr && !run.errorMessage) output.push('Waiting for the phone and Termux to return output…');
+    state.term.write(output.join('\n'));
+    state.term.write(`\n${timestamp} · round-trip: --ms\n`);
+  } else {
+    const parts = [];
+    parts.push(`$ ${run.command}`);
+    parts.push(`status: ${run.status}${run.exitCode === null || run.exitCode === undefined ? '' : ` · exit code ${run.exitCode}`}`);
+    if (run.destination) parts.push(`destination: ${run.destination}`);
+    if (run.progressPercent !== null && run.progressPercent !== undefined) parts.push(`progress: ${run.progressPercent}%`);
+    if (run.bytesDownloaded !== null && run.bytesDownloaded !== undefined) parts.push(`downloaded: ${run.bytesDownloaded}${run.bytesTotal ? ' / ' + run.bytesTotal : ''} bytes`);
+    if (run.stdout) parts.push(`\n--- stdout ---\n${run.stdout}`);
+    if (run.stderr) parts.push(`\n--- stderr ---\n${run.stderr}`);
+    if (run.errorMessage) parts.push(`\n--- error ---\n${run.errorMessage}`);
+    if (!run.stdout && !run.stderr && !run.errorMessage) parts.push('\nWaiting for the phone and Termux to return output…');
+    $('terminal-output').textContent = parts.join('\n');
+  }
 }
 
 async function runTerminal() {
@@ -546,7 +594,12 @@ async function runTerminal() {
   try {
     const run = await apiCall(`/devices/${device.id}/terminal`, { method: 'POST', body: { command } });
     terminalSelectedRunId = null;
-    $('terminal-output').textContent = `$ ${command}\nstatus: ${run.status}\nWaiting for the phone and Termux to return output…`;
+    if (state.term) {
+      state.term.write(`$ ${command}\nstatus: ${run.status}\nWaiting for the phone and Termux to return output…`);
+      state.term.write(`\n${new Date().toLocaleTimeString()} · round-trip: --ms\n`);
+    } else {
+      $('terminal-output').textContent = `$ ${command}\nstatus: ${run.status}\nWaiting for the phone and Termux to return output…`;
+    }
     $('terminal-input').value = '';
     toast('Command queued. It runs when the phone collects the queue.');
     setTimeout(() => { if (state.activeView === 'terminal') loadTerminal(true); }, 1500);
@@ -563,7 +616,12 @@ async function runTerminalAction(action, payload) {
   try {
     const run = await apiCall(`/devices/${device.id}/terminal/actions`, { method: 'POST', body: { action, ...payload } });
     terminalSelectedRunId = run.id;
-    $('terminal-output').textContent = `$ ${run.command}\nstatus: ${run.status}\nWaiting for the phone and Termux to return output…`;
+    if (state.term) {
+      state.term.write(`$ ${run.command}\nstatus: ${run.status}\nWaiting for the phone and Termux to return output…`);
+      state.term.write(`\n${new Date().toLocaleTimeString()} · round-trip: --ms\n`);
+    } else {
+      $('terminal-output').textContent = `$ ${run.command}\nstatus: ${run.status}\nWaiting for the phone and Termux to return output…`;
+    }
     if (action === 'download') {
       $('term-download-status').textContent = `Downloading to ${run.destination || 'the selected folder'}…`;
       $('term-download-status').className = 'note';
@@ -594,20 +652,17 @@ async function loadSms(quiet = false) {
   }
   const fresh = deviceCache.find((item) => item.id === device.id) ?? device;
   $('sms-state').textContent = `Sync switch: ${fresh.smsEnabled ? 'ON' : 'OFF'} · SMS permission on phone: ${fresh.smsPermission ? 'granted' : 'not granted'} · last sync: ${fmt(fresh.smsLastSyncedAt)}`;
-  try {
-    const status = await apiCall(`/devices/${device.id}/sms/status`);
-    const progress = $('sms-progress');
-    progress.replaceChildren(
-      activityRow('Sync status', status.status),
-      activityRow('Messages on phone', String(status.total ?? 0)),
-      activityRow('Synced to server', String(status.syncedCount ?? 0)),
-      activityRow('Authentication codes skipped', String(status.otpFiltered ?? 0)),
-      activityRow('Last sync', fmt(status.lastSyncedAt)),
-      activityRow('Started', fmt(status.startedAt)),
-      activityRow('Completed', fmt(status.completedAt)),
-    );
-    if (status.error) progress.append(activityRow('Last error', status.error, 'bad'));
-  } catch { /* status endpoint may be unavailable on older servers */ }
+  const progress = $('sms-progress');
+  progress.replaceChildren(
+    activityRow('Sync status', fresh.smsSyncStatus || 'idle'),
+    activityRow('Messages on phone', String(fresh.smsSyncTotal ?? 0)),
+    activityRow('Synced to server', String(fresh.smsSyncedCount ?? 0)),
+    activityRow('Authentication codes skipped', String(fresh.smsOtpFiltered ?? 0)),
+    activityRow('Last sync', fmt(fresh.smsLastSyncedAt)),
+    activityRow('Started', fmt(fresh.smsSyncStartedAt)),
+    activityRow('Completed', fmt(fresh.smsSyncCompletedAt)),
+  );
+  if (fresh.smsSyncError) progress.append(activityRow('Last error', fresh.smsSyncError, 'bad'));
   try {
     const data = await apiCall(`/devices/${device.id}/sms?limit=100`);
     const list = $('sms-list');
@@ -661,6 +716,7 @@ function closeMore() {
 
 function renderServiceState(device) {
   const on = device ? device.serviceRunning === true : false;
+  const online = device ? device.online : null;
   const pill = $('service-onoff');
   if (!pill) return;
   pill.textContent = device ? (on ? 'ON' : 'OFF') : '—';
@@ -669,8 +725,9 @@ function renderServiceState(device) {
   toggle.setAttribute('aria-checked', on ? 'true' : 'false');
   toggle.classList.toggle('on', on);
   toggle.querySelector('.switch-label').textContent = on ? 'ON' : 'OFF';
+  const onlineText = online === true ? 'online' : online === false ? 'offline' : '—';
   $('service-state').textContent = device
-    ? `${device.name} — service ${on ? 'running' : 'stopped'} · phone ${device.online ? 'online' : 'offline'} · last heartbeat ${fmt(device.lastSeenAt)}`
+    ? `${device.name} — service ${on ? 'running' : 'stopped'} · phone ${onlineText} · last heartbeat ${fmt(device.lastSeenAt)}`
     : 'Select a device.';
 }
 
@@ -744,9 +801,24 @@ async function loadConnection(quiet = false) {
     try { await refreshDeviceCache(); } catch { /* keep the cached data */ }
   }
   const fresh = deviceCache.find((item) => item.id === device.id) ?? device;
+  // Compute online status based on last heartbeat TTL
+  const now = Date.now();
+  const ttl = 120_000; // 120 seconds, matching server config
+  const lastSeen = fresh.lastSeenAt ? new Date(fresh.lastSeenAt).getTime() : null;
+  const isOnline = lastSeen !== null && now - lastSeen <= ttl;
+  const onlineClass = isOnline ? 'ok' : 'warn';
+  const onlineText = isOnline ? 'online' : 'offline';
   renderServiceState(fresh);
-  $('conn-status').textContent = `${fresh.name} — ${fresh.online ? 'online' : 'offline'} · last heartbeat ${fmt(fresh.lastSeenAt)} · reconnection attempts ${fresh.reconnectionAttempts ?? 0}`;
+  $('conn-status').textContent = `${fresh.name} — ${onlineText} · last heartbeat ${fmt(fresh.lastSeenAt)} · ping ${fresh.pingMs !== null ? `${fresh.pingMs} ms` : '—'}`;
+  $('conn-status').className = `muted small ${onlineClass}`;
   try {
+    // Measure server reachability with a lightweight ping
+    const pingStart = Date.now();
+    await apiCall(`/devices/${device.id}/commands?limit=1`);
+    const pingEnd = Date.now();
+    const pingMs = pingEnd - pingStart;
+    fresh.pingMs = pingMs;
+    // Show recent command results
     const data = await apiCall(`/devices/${device.id}/commands?limit=50`);
     const pending = data.commands.filter((command) => ['pending', 'dispatched', 'running'].includes(command.status));
     const done = data.commands.filter((command) => ['completed', 'failed', 'cancelled'].includes(command.status));
@@ -758,9 +830,25 @@ async function loadConnection(quiet = false) {
     rList.replaceChildren();
     if (done.length === 0) rList.append(el('li', { class: 'muted', text: 'No results yet.' }));
     else for (const command of done.slice(0, 20)) {
-      rList.append(el('li', {}, el('b', { text: `${fmt(command.completedAt || command.createdAt)} ` }), statusPill(command.status), el('span', { text: ` ${command.type}${command.errorMessage ? ' — ' + command.errorMessage : ''}` })));
+      const type = command.type;
+      const detail = command.errorMessage
+        ? `${fmt(command.completedAt || command.createdAt)} ${type} — ${command.errorMessage}`
+        : `${fmt(command.completedAt || command.createdAt)} ${type}`;
+      rList.append(
+        el('li', {},
+          el('b', { text: detail }),
+          statusPill(command.status),
+          el('span', { text: type })
+        )
+      );
     }
-  } catch (error) { toast(error.message, true); }
+  } catch (error) {
+    toast(error.message, true);
+    // Still show status even if ping fails
+    renderServiceState(fresh);
+    $('conn-status').textContent = `${fresh.name} — ${fresh.online ? 'online' : 'offline'} · last heartbeat ${fmt(fresh.lastSeenAt)}`;
+    $('conn-status').className = `muted small ${fresh.online ? 'ok' : 'warn'}`;
+  }
 }
 
 async function loadSim() {
@@ -780,7 +868,63 @@ async function loadSim() {
   }
 }
 
-// ---- Logs, live, security ----------------------------------------------------
+async function loadDeviceStatus() {
+  populateDeviceSelect('sim-device');
+  const device = selectedDevice('sim-device');
+  const fresh = deviceCache.find((item) => item.id === device.id) ?? device;
+  if (!device) {
+    $('device-name').textContent = '—';
+    $('device-model').textContent = '—';
+    $('android-version').textContent = '—';
+    $('battery-percent').textContent = '—';
+    $('charging-status').textContent = '—';
+    $('temperature').textContent = '—';
+    $('wifi-status').textContent = '—';
+    $('mobile-network').textContent = '—';
+    $('network-type').textContent = '—';
+    $('internet-status').textContent = '—';
+    $('bluetooth-status').textContent = '—';
+    $('flashlight-status').textContent = '—';
+    $('hotspot-status').textContent = '—';
+    $('gps-permission').textContent = '—';
+    $('sim1-presence').textContent = '—';
+    $('sim1-carrier').textContent = '—';
+    $('sim1-signal').textContent = '—';
+    $('sim1-network').textContent = '—';
+    $('sim1-registration').textContent = '—';
+    $('sim2-presence').textContent = '—';
+    $('sim2-carrier').textContent = '—';
+    $('sim2-signal').textContent = '—';
+    $('sim2-network').textContent = '—';
+    $('sim2-registration').textContent = '—';
+    return;
+  }
+  $('device-name').textContent = fresh.name || '—';
+  $('device-model').textContent = fresh.model || '—';
+  $('android-version').textContent = fresh.osVersion || '—';
+  $('battery-percent').textContent = fresh.batteryLevel === null ? '—' : `${fresh.batteryLevel}%`;
+  $('charging-status').textContent = yesNo(fresh.charging);
+  $('temperature').textContent = fresh.cellularSignalDbm !== null || fresh.wifiSignalDbm !== null ? (fresh.cellularSignalDbm !== null ? `Cellular: ${fresh.cellularSignalDbm} dBm` : `Wi-Fi: ${fresh.wifiSignalDbm} dBm`) : '—';
+  $('wifi-status').textContent = yesNo(fresh.wifiEnabled);
+  $('mobile-network').textContent = yesNo(fresh.mobileDataEnabled);
+  $('network-type').textContent = fresh.networkType || '—';
+  $('internet-status').textContent = yesNo(fresh.internetAvailable);
+  $('bluetooth-status').textContent = yesNo(fresh.bluetoothEnabled);
+  $('flashlight-status').textContent = fresh.flashlightOn === null ? 'unknown' : fresh.flashlightOn ? 'ON' : 'OFF';
+  $('hotspot-status').textContent = fresh.hotspotEnabled === null ? 'not readable' : yesNo(fresh.hotspotEnabled);
+  const perms = fresh.permissions || {};
+  $('gps-permission').textContent = perms.LOCATION ? 'granted' : 'missing';
+  const simInfo = fresh.simInfo || {};
+  const simSlots = Array.isArray(simInfo.slots) ? simInfo.slots : [];
+  for (let i = 0; i < 2; i++) {
+    const slot = simSlots[i] || {};
+    $(`sim${i+1}-presence`).textContent = slot.available ? 'present' : 'not present';
+    $(`sim${i+1}-carrier`).textContent = slot.carrier || '—';
+    $(`sim${i+1}-signal`).textContent = slot.signalDbm !== undefined ? `${slot.signalDbm} dBm` : '—';
+    $(`sim${i+1}-network`).textContent = slot.networkType || '—';
+    $(`sim${i+1}-registration`).textContent = slot.registered ? 'registered' : 'not registered';
+  }
+}
 
 async function loadLogs() {
   const type = $('log-type').value;

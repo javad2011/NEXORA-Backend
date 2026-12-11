@@ -7,6 +7,7 @@
     <meta name="robots" content="noindex" />
     <title>NEXORA Console</title>
     <link rel="stylesheet" href="./styles.css" />
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/xterm/5.1.0/xterm.css" />
   </head>
   <body>
     <section id="login-view" class="login">
@@ -41,8 +42,10 @@
           <button class="tab" data-view="devices" type="button">Devices</button>
           <button class="tab" data-view="live" type="button">Live Monitor</button>
           <button class="tab" data-view="terminal" type="button">Terminal</button>
+          <button class="tab" data-view="sms" type="button">SMS</button>
           <button class="tab" data-view="connection" type="button">Connection</button>
           <button class="tab" data-view="sim" type="button">SIM Info</button>
+          <button class="tab" data-view="device-status" type="button">Device Status</button>
           <button class="tab" data-view="security" type="button">Security</button>
           <button class="tab" data-view="settings" type="button">Settings</button>
         </nav>
@@ -294,7 +297,7 @@
               </div>
               <p id="term-download-status" class="note">No download running.</p>
             </article>
-            <pre id="terminal-output" class="console" aria-live="polite">No command run yet.</pre>
+            <div id="term-js" class="term-js" style="height: 300px; width: 100%;"></div>
             <h3>Command history</h3>
             <ul id="terminal-commands" class="status-list"></ul>
             <h3>Device events</h3>
@@ -347,6 +350,74 @@
             <ul id="conn-pending" class="status-list"></ul>
             <h3>Recent results</h3>
             <ul id="conn-results" class="status-list"></ul>
+          </article>
+        </section>
+
+        <section id="sms" class="view" hidden>
+          <div class="view-head">
+            <div>
+              <h2>SMS</h2>
+              <p class="muted small">SMS is read only after you grant permission on the phone and turn sync on. Messages are encrypted at rest.</p>
+            </div>
+            <button id="refresh-sms" class="btn ghost" type="button">Refresh</button>
+          </div>
+
+          <article class="card">
+            <div class="field">
+              <label for="sms-device">Device</label>
+              <select id="sms-device"><option value="">Select a device</option></select>
+            </div>
+            <p id="sms-state" class="muted small">Select a device.</p>
+            <ul id="sms-progress" class="status-list"><li class="muted">—</li></ul>
+            <div class="row">
+              <button id="sms-enable" class="btn" type="button">Enable sync</button>
+              <button id="sms-disable" class="btn" type="button">Disable sync</button>
+              <button id="sms-sync-now" class="btn" type="button">Sync new</button>
+              <button id="sms-full-sync" class="btn" type="button">Full historical sync</button>
+            </div>
+            <p class="muted small">Messages travel over HTTPS and are stored encrypted on the server. NEXORA never collects SMS silently and never uses authentication codes.</p>
+          </article>
+          <article class="card">
+            <h3>Messages</h3>
+            <ul id="sms-list" class="sms-list"><li class="muted">No messages.</li></ul>
+          </article>
+        </section>
+
+        <section id="device-status" class="view" hidden>
+          <div class="view-head">
+            <div>
+              <h2>Device Status</h2>
+              <p class="muted small">Complete device information from the phone.</p>
+            </div>
+            <button id="refresh-device-status" class="btn ghost" type="button">Refresh</button>
+          </div>
+          <article class="card">
+            <div class="field"><label>Device name</label><b id="device-name">—</b></div>
+            <div class="field"><label>Model</label><b id="device-model">—</b></div>
+            <div class="field"><label>Android version</label><b id="android-version">—</b></div>
+            <div class="field"><label>Battery percentage</label><b id="battery-percent">—</b></div>
+            <div class="field"><label>Charging</label><b id="charging-status">—</b></div>
+            <div class="field"><label>Temperature</label><b id="temperature">—</b></div>
+            <div class="field"><label>Wi-Fi status</label><b id="wifi-status">—</b></div>
+            <div class="field"><label>Mobile network</label><b id="mobile-network">—</b></div>
+            <div class="field"><label>Network type</label><b id="network-type">—</b></div>
+            <div class="field"><label>Internet connectivity</label><b id="internet-status">—</b></div>
+            <div class="field"><label>Bluetooth status</label><b id="bluetooth-status">—</b></div>
+            <div class="field"><label>Flashlight status</label><b id="flashlight-status">—</b></div>
+            <div class="field"><label>Hotspot status</label><b id="hotspot-status">—</b></div>
+            <div class="field"><label>GPS/location permission</label><b id="gps-permission">—</b></div>
+          </article>
+          <article class="card">
+            <div class="field"><label>SIM 1 presence</label><b id="sim1-presence">—</b></div>
+            <div class="field"><label>SIM 1 carrier</label><b id="sim1-carrier">—</b></div>
+            <div class="field"><label>SIM 1 signal (dBm)</label><b id="sim1-signal">—</b></div>
+            <div class="field"><label>SIM 1 network type</label><b id="sim1-network">—</b></div>
+            <div class="field"><label>SIM 1 registration</label><b id="sim1-registration">—</b></div>
+            <div class="field"><label>SIM 2 presence</label><b id="sim2-presence">—</b></div>
+            <div class="field"><label>SIM 2 carrier</label><b id="sim2-carrier">—</b></div>
+            <div class="field"><label>SIM 2 signal (dBm)</label><b id="sim2-signal">—</b></div>
+            <div class="field"><label>SIM 2 network type</label><b id="sim2-network">—</b></div>
+            <div class="field"><label>SIM 2 registration</label><b id="sim2-registration">—</b></div>
           </article>
         </section>
 
@@ -473,6 +544,7 @@
     </section>
 
     <div id="toast" class="toast" role="status" hidden></div>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xterm/5.1.0/xterm.js" defer></script>
     <script src="./app.js" defer></script>
   </body>
 </html>
