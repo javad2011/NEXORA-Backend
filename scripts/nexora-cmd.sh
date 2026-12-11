@@ -96,6 +96,15 @@ if [ "${#TOKEN}" -ne 43 ]; then
   exit 1
 fi
 
+# The executor device id must be the device's UUID (the "id" field returned by
+# GET /api/v1/devices), not its deviceUid. A wrong value makes the backend
+# reject the request with "Request validation failed".
+if ! printf '%s' "$DEVICE_ID" | grep -Eq '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'; then
+  echo "Error: executor device ID is not a valid UUID: ${DEVICE_ID}"
+  echo "Use the device's 'id' (UUID) from GET /api/v1/devices, not its deviceUid."
+  exit 1
+fi
+
 # Generate a request ID
 REQUEST_ID="req-$(date +%s)-$$"
 
@@ -241,7 +250,8 @@ run_http() {
   fi
   if [ -z "$RUN_ID" ]; then
     echo "[error] Failed to queue command"
-    echo "$submit_resp" | jq -r '.message // .error.message // "unknown error"' 2>/dev/null
+    echo "$submit_resp" | jq -r '.error.message // .message // "unknown error"' 2>/dev/null
+    echo "$submit_resp" | jq -r '.error.details[]? | "  - \(.path): \(.message)"' 2>/dev/null
     return 1
   fi
 
