@@ -6,8 +6,8 @@
     <meta name="theme-color" content="#0b1220" />
     <meta name="robots" content="noindex" />
     <title>NEXORA Console</title>
-    <link rel="stylesheet" href="./styles.css" />
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/xterm/5.1.0/xterm.css" />
+    <link rel="stylesheet" href="./styles.css?v=6801c9023a" />
+    <link rel="stylesheet" href="./xterm.css?v=125f425973" />
   </head>
   <body>
     <section id="login-view" class="login">
@@ -298,6 +298,7 @@
               <p id="term-download-status" class="note">No download running.</p>
             </article>
             <div id="term-js" class="term-js" style="height: 300px; width: 100%;"></div>
+            <pre id="terminal-output" class="terminal-fallback" hidden></pre>
             <h3>Command history</h3>
             <ul id="terminal-commands" class="status-list"></ul>
             <h3>Device events</h3>
@@ -544,7 +545,7 @@
     </section>
 
     <div id="toast" class="toast" role="status" hidden></div>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/xterm/5.1.0/xterm.js" defer></script>
-    <script src="./app.js" defer></script>
+    <script src="./xterm.js?v=51121034bf" defer></script>
+    <script src="./app.js?v=af207d9a6e" defer></script>
   </body>
 </html>

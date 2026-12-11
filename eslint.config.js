@@ -2,7 +2,18 @@ import js from '@eslint/js';
 import tseslint from 'typescript-eslint';
 
 export default tseslint.config(
-  { ignores: ['dist', 'node_modules', 'coverage', 'drizzle', 'src/webhooks', 'scripts'] },
+  {
+    ignores: [
+      'dist',
+      'node_modules',
+      'coverage',
+      'drizzle',
+      'src/webhooks',
+      'scripts',
+      'dashboard/xterm.js',
+      'dashboard/xterm.css',
+    ],
+  },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {
@@ -16,6 +27,7 @@ export default tseslint.config(
     files: ['dashboard/**/*.js'],
     languageOptions: {
       globals: {
+        console: 'readonly',
         window: 'readonly',
         document: 'readonly',
         location: 'readonly',

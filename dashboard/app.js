@@ -12,9 +12,13 @@ const state = {
   sse: null,
   activeView: 'overview',
   pollTimer: null,
+  term: null,
+  terminalMode: 'xterm',
 };
 
 const $ = (id) => document.getElementById(id);
+const warnMissing = (id) => { console.warn(`NEXORA: missing element #${id}`); };
+
 const el = (tag, props = {}, ...children) => {
   const node = document.createElement(tag);
   for (const [key, value] of Object.entries(props)) {
@@ -511,22 +515,8 @@ async function loadTerminal(quiet = false) {
     evList.replaceChildren();
     if (events.events.length === 0) evList.append(el('li', { class: 'muted', text: 'No events.' }));
     else for (const event of events.events.slice(0, 15)) evList.append(eventRow(event));
-    // Initialize xterm.js if not already initialized
-    // Initialize xterm.js terminal emulator
-    if (!state.term) {
-      const term = new (window.Terminal || function() {})({
-        cursorBlink: true,
-        cursorStyle: 'block',
-        theme: { foreground: '#d4d4d4', background: '#1e1e1e' },
-        fontFamily: 'Menlo, Monaco, Consolas, "Courier New", monospace',
-        fontSize: 13,
-        convertEol: true,
-      });
-      term.open(document.getElementById('term-js'));
-      state.term = term;
-    }
-    // Write command history to xterm.js
-    if (state.term && runs.runs.length > 0) {
+    initTerminal();
+    if (state.terminalMode === 'xterm' && runs.runs.length > 0) {
       const latest = runs.runs[runs.runs.length - 1];
       if (latest.stdout || latest.stderr || latest.errorMessage) {
         const output = [];
@@ -539,10 +529,50 @@ async function loadTerminal(quiet = false) {
         state.term.write(`\nExit code: ${latest.exitCode}\n`);
       }
     }
-    if (commands.commands.length === 0 && runs.runs.length === 0) {
+    if (commands.commands.length === 0 && runs.runs.length === 0 && state.terminalMode === 'xterm') {
       state.term.write('No command run yet.\n');
     }
   } catch (error) { toast(error.message, true); }
+}
+
+function initTerminal() {
+  if (state.term || state.terminalMode === 'fallback') return;
+  const termEl = document.getElementById('term-js');
+  const fallbackEl = $('terminal-output');
+  if (!termEl || !fallbackEl) {
+    console.warn('NEXORA: terminal elements missing; skipping terminal initialization.');
+    state.terminalMode = 'fallback';
+    return;
+  }
+  if (window.Terminal) {
+    try {
+      const term = new window.Terminal({
+        cursorBlink: true,
+        cursorStyle: 'block',
+        theme: { foreground: '#d4d4d4', background: '#1e1e1e' },
+        fontFamily: 'Menlo, Monaco, Consolas, "Courier New", monospace',
+        fontSize: 13,
+        convertEol: true,
+      });
+      term.open(termEl);
+      state.term = term;
+      state.terminalMode = 'xterm';
+      termEl.hidden = false;
+      fallbackEl.hidden = true;
+    } catch (error) {
+      console.warn(`NEXORA: xterm initialization failed: ${error.message}`);
+      state.term = null;
+      state.terminalMode = 'fallback';
+      termEl.hidden = true;
+      fallbackEl.hidden = false;
+    }
+  } else {
+    console.warn('NEXORA: xterm.js did not load; using text fallback.');
+    state.term = null;
+    state.terminalMode = 'fallback';
+    termEl.hidden = true;
+    fallbackEl.hidden = false;
+  }
 }
 
 function findNewestRun(runs) {
@@ -552,35 +582,33 @@ function findNewestRun(runs) {
 let terminalSelectedRunId = null;
 
 function showRun(run, pinned = false) {
-  if (!run) return;
+  if (!run) {
+    if (state.terminalMode === 'fallback') {
+      const fb = $('terminal-output');
+      if (fb) fb.textContent = 'No command run yet.';
+    }
+    return;
+  }
   if (!pinned && terminalSelectedRunId) return;
   terminalSelectedRunId = pinned ? run.id : null;
   const timestamp = new Date().toLocaleTimeString();
-  if (state.term) {
-    const output = [];
-    output.push(`$ ${run.command}`);
-    output.push(`status: ${run.status}${run.exitCode === null || run.exitCode === undefined ? '' : ` · exit code ${run.exitCode}`}`);
-    if (run.destination) output.push(`destination: ${run.destination}`);
-    if (run.progressPercent !== null && run.progressPercent !== undefined) output.push(`progress: ${run.progressPercent}%`);
-    if (run.bytesDownloaded !== null && run.bytesDownloaded !== undefined) output.push(`downloaded: ${run.bytesDownloaded}${run.bytesTotal ? ' / ' + run.bytesTotal : ''} bytes`);
-    if (run.stdout) output.push(run.stdout);
-    if (run.stderr) output.push(run.stderr);
-    if (run.errorMessage) output.push(run.errorMessage);
-    if (!run.stdout && !run.stderr && !run.errorMessage) output.push('Waiting for the phone and Termux to return output…');
-    state.term.write(output.join('\n'));
-    state.term.write(`\n${timestamp} · round-trip: --ms\n`);
+  const lines = [];
+  lines.push(`$ ${run.command}`);
+  lines.push(`status: ${run.status}${run.exitCode === null || run.exitCode === undefined ? '' : ` · exit code ${run.exitCode}`}`);
+  if (run.destination) lines.push(`destination: ${run.destination}`);
+  if (run.progressPercent !== null && run.progressPercent !== undefined) lines.push(`progress: ${run.progressPercent}%`);
+  if (run.bytesDownloaded !== null && run.bytesDownloaded !== undefined) lines.push(`downloaded: ${run.bytesDownloaded}${run.bytesTotal ? ' / ' + run.bytesTotal : ''} bytes`);
+  if (run.stdout) lines.push(run.stdout);
+  if (run.stderr) lines.push(run.stderr);
+  if (run.errorMessage) lines.push(run.errorMessage);
+  if (!run.stdout && !run.stderr && !run.errorMessage) lines.push('Waiting for the phone and Termux to return output…');
+  lines.push(`${timestamp} · round-trip: --ms`);
+  const text = lines.join('\n');
+  if (state.terminalMode === 'xterm' && state.term) {
+    state.term.write(text + '\n');
   } else {
-    const parts = [];
-    parts.push(`$ ${run.command}`);
-    parts.push(`status: ${run.status}${run.exitCode === null || run.exitCode === undefined ? '' : ` · exit code ${run.exitCode}`}`);
-    if (run.destination) parts.push(`destination: ${run.destination}`);
-    if (run.progressPercent !== null && run.progressPercent !== undefined) parts.push(`progress: ${run.progressPercent}%`);
-    if (run.bytesDownloaded !== null && run.bytesDownloaded !== undefined) parts.push(`downloaded: ${run.bytesDownloaded}${run.bytesTotal ? ' / ' + run.bytesTotal : ''} bytes`);
-    if (run.stdout) parts.push(`\n--- stdout ---\n${run.stdout}`);
-    if (run.stderr) parts.push(`\n--- stderr ---\n${run.stderr}`);
-    if (run.errorMessage) parts.push(`\n--- error ---\n${run.errorMessage}`);
-    if (!run.stdout && !run.stderr && !run.errorMessage) parts.push('\nWaiting for the phone and Termux to return output…');
-    $('terminal-output').textContent = parts.join('\n');
+    const fallback = $('terminal-output');
+    if (fallback) fallback.textContent = text;
   }
 }
 
@@ -593,16 +621,11 @@ async function runTerminal() {
   button.disabled = true;
   try {
     const run = await apiCall(`/devices/${device.id}/terminal`, { method: 'POST', body: { command } });
-    terminalSelectedRunId = null;
-    if (state.term) {
-      state.term.write(`$ ${command}\nstatus: ${run.status}\nWaiting for the phone and Termux to return output…`);
-      state.term.write(`\n${new Date().toLocaleTimeString()} · round-trip: --ms\n`);
-    } else {
-      $('terminal-output').textContent = `$ ${command}\nstatus: ${run.status}\nWaiting for the phone and Termux to return output…`;
-    }
+    terminalSelectedRunId = run.id;
     $('terminal-input').value = '';
+    showRun(run, true);
     toast('Command queued. It runs when the phone collects the queue.');
-    setTimeout(() => { if (state.activeView === 'terminal') loadTerminal(true); }, 1500);
+    if (state.activeView === 'terminal') loadTerminal(true);
   } catch (error) {
     toast(error.message, true);
   } finally {
@@ -616,18 +639,13 @@ async function runTerminalAction(action, payload) {
   try {
     const run = await apiCall(`/devices/${device.id}/terminal/actions`, { method: 'POST', body: { action, ...payload } });
     terminalSelectedRunId = run.id;
-    if (state.term) {
-      state.term.write(`$ ${run.command}\nstatus: ${run.status}\nWaiting for the phone and Termux to return output…`);
-      state.term.write(`\n${new Date().toLocaleTimeString()} · round-trip: --ms\n`);
-    } else {
-      $('terminal-output').textContent = `$ ${run.command}\nstatus: ${run.status}\nWaiting for the phone and Termux to return output…`;
-    }
     if (action === 'download') {
       $('term-download-status').textContent = `Downloading to ${run.destination || 'the selected folder'}…`;
       $('term-download-status').className = 'note';
     }
+    showRun(run, true);
     toast('Command queued. It runs when the phone collects the queue.');
-    setTimeout(() => { if (state.activeView === 'terminal') loadTerminal(true); }, 1500);
+    if (state.activeView === 'terminal') loadTerminal(true);
   } catch (error) {
     toast(error.message, true);
     if (action === 'download') {
@@ -1296,7 +1314,12 @@ function wireApp() {
 
 async function boot() {
   wireLogin();
-  wireApp();
+  try {
+    wireApp();
+  } catch (error) {
+    // A missing control must not stop the rest of the app from booting.
+    warnMissing('app-controls'); console.warn(`NEXORA: could not wire app controls: ${error.message}`);
+  }
   try {
     const stored = JSON.parse(sessionStorage.getItem(SESSION_KEY) || 'null');
     if (stored?.accessToken && stored?.refreshToken) {
@@ -1313,4 +1336,5 @@ async function boot() {
   showLogin();
 }
 
-boot();
+boot().catch((error) => { console.error(`NEXORA: boot failed: ${error.message}`); });
+window.__nexoraState = state;

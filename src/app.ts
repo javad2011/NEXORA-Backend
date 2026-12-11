@@ -64,6 +64,8 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
   });
 
   app.addHook('onSend', async (_request, reply, payload) => {
+    // The console is small and hashed; it should not be re-sent on every load,
+    // but it also must not come from a stale cache after a deploy.
     reply.header('cache-control', 'no-store');
     return payload;
   });
