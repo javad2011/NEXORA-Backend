@@ -66,6 +66,7 @@ const payloadSchemas: Record<CommandType, z.ZodType<Record<string, unknown>>> = 
       runId: z.string().uuid().optional(),
       action: z.string().trim().max(40).optional(),
       destination: z.string().trim().max(400).nullable().optional(),
+      expiresAt: z.string().trim().max(64).optional(),
     })
     .strict(),
 };

@@ -39,6 +39,22 @@ describe('command payloads', () => {
     expect(() => parseCommandPayload('exec_termux', { command: 'a'.repeat(2001) })).toThrow(/2000/u);
   });
 
+  it('accepts the backend exec_termux payload, including expiresAt', () => {
+    const parsed = parseCommandPayload('exec_termux', {
+      command: 'echo NEXORA_CONNECTION_TEST',
+      runId: '11111111-2222-4333-8444-555555555555',
+      action: 'command',
+      destination: null,
+      expiresAt: '2026-12-11T20:00:00.000Z',
+    });
+    expect(parsed.command).toBe('echo NEXORA_CONNECTION_TEST');
+    expect(parsed.expiresAt).toBe('2026-12-11T20:00:00.000Z');
+  });
+
+  it('still rejects unknown keys in an exec_termux payload', () => {
+    expect(() => parseCommandPayload('exec_termux', { command: 'ls', foo: 'bar' })).toThrow(/Invalid payload/u);
+  });
+
   it('rejects an unknown command type', () => {
     expect(() => parseCommandPayload('drop_database', {})).toThrow(/not allowed/u);
   });
