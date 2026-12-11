@@ -296,9 +296,38 @@ function renderDevice(device, compact = false) {
   );
   card.append(el('div', { class: 'device-head' },
     title,
-    el('span', { class: 'muted small', text: `${device.platform} · ${device.deviceUid}` }),
+    el('span', { class: 'muted small', text: `${device.platform} · device UID: ${device.deviceUid}` }),
   ));
+  const copyIdButton = document.createElement('button');
+  copyIdButton.type = 'button';
+  copyIdButton.className = 'btn compact';
+  copyIdButton.textContent = 'Copy Device ID';
+  copyIdButton.style.marginLeft = '8px';
+  copyIdButton.addEventListener('click', async () => {
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(device.id);
+      } else {
+        const ta = document.createElement('textarea');
+        ta.value = device.id;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.append(ta);
+        ta.select();
+        document.execCommand('copy');
+        ta.remove();
+      }
+      toast('Device ID copied.');
+      copyIdButton.textContent = 'Copied';
+      setTimeout(() => { copyIdButton.textContent = 'Copy Device ID'; }, 2000);
+    } catch (error) {
+      toast(`Copy failed: ${error.message}`, true);
+    }
+  });
+
   card.append(el('div', { class: 'device-meta' },
+    el('span', {}, 'Device ID (database) ', el('code', { class: 'code', text: device.id }), copyIdButton),
+    el('span', {}, 'Device UID (app) ', el('b', { text: device.deviceUid || '—' })),
     el('span', {}, 'Manufacturer ', el('b', { text: device.manufacturer || '—' })),
     el('span', {}, 'Model ', el('b', { text: device.model || '—' })),
     el('span', {}, 'Android ', el('b', { text: device.osVersion || '—' })),

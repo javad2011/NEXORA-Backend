@@ -21,9 +21,10 @@ describe('nexora-cmd.sh', () => {
           encoding: 'utf8',
           stdio: ['ignore', 'pipe', 'pipe'],
         });
-      } catch (error: any) {
-        status = error.status ?? 1;
-        output = `${error.stdout ?? ''}${error.stderr ?? ''}`;
+      } catch (error) {
+        const e = error as { status?: number; stdout?: string; stderr?: string };
+        status = e.status ?? 1;
+        output = `${e.stdout ?? ''}${e.stderr ?? ''}`;
       }
 
       expect(status).toBe(1);
