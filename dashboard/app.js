@@ -1166,53 +1166,46 @@ function updateTerminalDeviceStatus(device) {
 function applyTerminalSseEvent(event) {
   const deviceId = selectedDevice('terminal-device')?.id;
   if (!deviceId) return;
-  switch (event.type) {
-    case 'command_completed':
-    case 'command_failed': {
-      const runId = event.metadata?.runId;
-      if (!runId) break;
-      let run = terminalRunCache.get(runId);
-      if (!run) {
-        // Fetch the run from the server so we have the full output.
-        fetchTerminalRun(runId, deviceId);
-        break;
+  // Use the top-level status field (the SSE event's status, not a 'type' field).
+  const status = event.status || '';
+  if (status !== 'completed' && status !== 'failed' && status !== 'dispatched' && status !== 'queued') return;
+
+  // Try matching by runId first.
+  let runId = event.runId || event.metadata?.runId || '';
+  let run = runId ? terminalRunCache.get(runId) : undefined;
+
+  // If no runId match, fall back to matching by command text on this device.
+  // This covers backends that emit terminal events without a runId in the event.
+  if (!run && event.cmd) {
+    const candidates = [];
+    for (const [, r] of terminalRunCache) {
+      if (r.deviceId === deviceId && r.command === event.cmd && r.status !== 'completed') {
+        candidates.push(r);
       }
-      run = { ...run, status: event.type === 'command_completed' ? 'completed' : 'failed' };
-      if (event.metadata?.exitCode !== undefined) run.exitCode = event.metadata.exitCode;
-      if (event.metadata?.errorMessage) run.errorMessage = event.metadata.errorMessage;
-      terminalRunCache.set(runId, run);
-      showRun(run, true);
-      updateTerminalCommandHistory(runId, run.status);
-      scrollTerminalToBottom();
-      break;
     }
-    case 'command_dispatched': {
-      const commandId = event.metadata?.commandId;
-      if (!commandId) break;
-      for (const [runId, run] of terminalRunCache) {
-        if (run.commandId === commandId) {
-          terminalRunCache.set(runId, { ...run, status: 'dispatched' });
-          showRun({ ...run, status: 'dispatched' }, run.id === terminalSelectedRunId);
-          updateTerminalCommandHistory(runId, 'dispatched');
-          break;
-        }
-      }
-      break;
-    }
-    case 'command_queued': {
-      const commandId = event.metadata?.commandId;
-      if (!commandId) break;
-      for (const [runId, run] of terminalRunCache) {
-        if (run.commandId === commandId && run.status === 'pending') {
-          terminalRunCache.set(runId, { ...run, status: 'dispatched' });
-          showRun({ ...run, status: 'dispatched' }, run.id === terminalSelectedRunId);
-          updateTerminalCommandHistory(runId, 'dispatched');
-          break;
-        }
-      }
-      break;
+    if (candidates.length === 1) {
+      run = candidates[0];
+      runId = run.id;
     }
   }
+
+  if (!run) {
+    if (runId) fetchTerminalRun(runId, deviceId);
+    return;
+  }
+
+  const newStatus = status === 'completed' ? 'completed' : status === 'failed' ? 'failed' : status === 'dispatched' ? 'dispatched' : 'queued';
+  const updated = {
+    ...run,
+    status: newStatus,
+    exitCode: event.exit_code != null ? event.exit_code : run.exitCode,
+    errorMessage: event.errorMessage || run.errorMessage,
+    stdout: event.data != null ? event.data : run.stdout,
+  };
+  terminalRunCache.set(run.id, updated);
+  showRun(updated, run.id === terminalSelectedRunId);
+  updateTerminalCommandHistory(run.id, updated.status);
+  scrollTerminalToBottom();
 }
 
 function fetchTerminalRun(runId, deviceId) {
