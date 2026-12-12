@@ -1,3 +1,5 @@
+// Loaded first so OpenTelemetry patches modules before the app imports them.
+import { shutdownTelemetry } from './instrumentation.js';
 import { buildApp } from './app.js';
 import { loadEnv } from './config/env.js';
 import type { Env } from './config/env.js';
@@ -36,6 +38,7 @@ async function main(): Promise<void> {
     shuttingDown = true;
     app.log.info({ signal }, 'Shutting down');
     await app.close();
+    await shutdownTelemetry();
     process.exit(0);
   };
   process.on('SIGINT', () => void shutdown('SIGINT'));

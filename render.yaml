@@ -25,6 +25,8 @@ services:
         value: "true"
       - key: JWT_ACCESS_SECRET
         sync: false
+      - key: SUPERLOG_INGEST_KEY
+        sync: false
       - key: JWT_ISSUER
         value: nexora-messenger
       - key: JWT_AUDIENCE
