@@ -12,9 +12,7 @@ services:
       - key: TRUST_PROXY
         value: "true"
       - key: DATABASE_URL
-        fromDatabase:
-          name: nexora-messenger-db
-          property: connectionString
+        sync: false
       - key: DATABASE_SSL
         value: "true"
       - key: DATABASE_SSL_REJECT_UNAUTHORIZED
@@ -29,9 +27,3 @@ services:
         value: nexora-messenger
       - key: JWT_AUDIENCE
         value: nexora-messenger-web
-
-databases:
-  - name: nexora-messenger-db
-    plan: free
-    databaseName: nexora_messenger
-    user: nexora
