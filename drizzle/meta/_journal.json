@@ -71,13 +71,6 @@
       "when": 1765936800000,
       "tag": "0009_fix_primary_host_unique_and_terminal_status",
       "breakpoints": true
-    },
-    {
-      "idx": 10,
-      "version": "7",
-      "when": 1766000000000,
-      "tag": "0010_messenger_schema",
-      "breakpoints": true
     }
   ]
 }

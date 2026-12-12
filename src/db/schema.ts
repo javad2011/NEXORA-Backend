@@ -1,10 +1,16 @@
 import { index, pgSchema, primaryKey, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import { resolveDatabaseSchema } from './schema-name.js';
 
 /**
  * All messenger tables live in their own schema. The old device-management
  * tables stay in `public` during the migration window, so rollback is safe.
+ *
+ * The schema name comes from DATABASE_SCHEMA so staging (`messenger_staging`)
+ * and future production (`messenger`) can share one database without touching
+ * each other's tables. Every statement is schema-qualified, so a wrong
+ * search_path cannot redirect a query.
  */
-export const messenger = pgSchema('messenger');
+export const messenger = pgSchema(resolveDatabaseSchema(process.env.DATABASE_SCHEMA));
 
 export const users = messenger.table(
   'users',

@@ -22,7 +22,9 @@ describe('messenger integration', () => {
 
   beforeAll(async () => {
     client = new PGlite();
-    const sql = await readFile('drizzle/0010_messenger_schema.sql', 'utf8');
+    const sql = await readFile('drizzle/messenger/0000_messenger_schema.sql', 'utf8');
+    await client.exec('create schema messenger');
+    await client.exec('set search_path to messenger');
     await client.exec(sql);
     const db = drizzle(client, { schema }) as unknown as DatabaseHandle['db'];
     const hasher = createPasswordHasher({ memoryCost: 8192, timeCost: 2, parallelism: 1 });

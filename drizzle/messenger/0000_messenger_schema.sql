@@ -1,6 +1,5 @@
-CREATE SCHEMA IF NOT EXISTS "messenger";
 
-CREATE TABLE "messenger"."users" (
+CREATE TABLE "users" (
   "id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
   "username" text NOT NULL,
   "email" text,
@@ -15,11 +14,11 @@ CREATE TABLE "messenger"."users" (
   "last_seen_at" timestamp with time zone
 );
 
-CREATE UNIQUE INDEX "users_username_unique" ON "messenger"."users" USING btree ("username");
-CREATE UNIQUE INDEX "users_email_unique" ON "messenger"."users" USING btree ("email");
-CREATE UNIQUE INDEX "users_phone_unique" ON "messenger"."users" USING btree ("phone");
+CREATE UNIQUE INDEX "users_username_unique" ON "users" USING btree ("username");
+CREATE UNIQUE INDEX "users_email_unique" ON "users" USING btree ("email");
+CREATE UNIQUE INDEX "users_phone_unique" ON "users" USING btree ("phone");
 
-CREATE TABLE "messenger"."sessions" (
+CREATE TABLE "sessions" (
   "id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
   "user_id" uuid NOT NULL,
   "family_id" uuid NOT NULL,
@@ -32,11 +31,11 @@ CREATE TABLE "messenger"."sessions" (
   "revoked_at" timestamp with time zone
 );
 
-CREATE UNIQUE INDEX "sessions_refresh_hash_unique" ON "messenger"."sessions" USING btree ("refresh_hash");
-CREATE INDEX "sessions_user_id_idx" ON "messenger"."sessions" USING btree ("user_id");
-CREATE INDEX "sessions_family_id_idx" ON "messenger"."sessions" USING btree ("family_id");
+CREATE UNIQUE INDEX "sessions_refresh_hash_unique" ON "sessions" USING btree ("refresh_hash");
+CREATE INDEX "sessions_user_id_idx" ON "sessions" USING btree ("user_id");
+CREATE INDEX "sessions_family_id_idx" ON "sessions" USING btree ("family_id");
 
-CREATE TABLE "messenger"."chats" (
+CREATE TABLE "chats" (
   "id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
   "type" text DEFAULT 'private' NOT NULL,
   "title" text,
@@ -46,9 +45,9 @@ CREATE TABLE "messenger"."chats" (
   "updated_at" timestamp with time zone DEFAULT now() NOT NULL
 );
 
-CREATE UNIQUE INDEX "chats_dm_key_unique" ON "messenger"."chats" USING btree ("dm_key");
+CREATE UNIQUE INDEX "chats_dm_key_unique" ON "chats" USING btree ("dm_key");
 
-CREATE TABLE "messenger"."chat_members" (
+CREATE TABLE "chat_members" (
   "chat_id" uuid NOT NULL,
   "user_id" uuid NOT NULL,
   "role" text DEFAULT 'member' NOT NULL,
@@ -57,9 +56,9 @@ CREATE TABLE "messenger"."chat_members" (
   CONSTRAINT "chat_members_chat_id_user_id_pk" PRIMARY KEY ("chat_id", "user_id")
 );
 
-CREATE INDEX "chat_members_user_id_idx" ON "messenger"."chat_members" USING btree ("user_id");
+CREATE INDEX "chat_members_user_id_idx" ON "chat_members" USING btree ("user_id");
 
-CREATE TABLE "messenger"."messages" (
+CREATE TABLE "messages" (
   "id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
   "chat_id" uuid NOT NULL,
   "sender_id" uuid NOT NULL,
@@ -71,29 +70,29 @@ CREATE TABLE "messenger"."messages" (
   "deleted_at" timestamp with time zone
 );
 
-CREATE UNIQUE INDEX "messages_client_id_unique" ON "messenger"."messages" USING btree ("chat_id", "sender_id", "client_message_id");
-CREATE INDEX "messages_chat_created_idx" ON "messenger"."messages" USING btree ("chat_id", "created_at");
+CREATE UNIQUE INDEX "messages_client_id_unique" ON "messages" USING btree ("chat_id", "sender_id", "client_message_id");
+CREATE INDEX "messages_chat_created_idx" ON "messages" USING btree ("chat_id", "created_at");
 
-ALTER TABLE "messenger"."sessions"
+ALTER TABLE "sessions"
   ADD CONSTRAINT "sessions_user_id_users_id_fk"
-  FOREIGN KEY ("user_id") REFERENCES "messenger"."users"("id") ON DELETE cascade ON UPDATE no action;
+  FOREIGN KEY ("user_id") REFERENCES "users"("id") ON DELETE cascade ON UPDATE no action;
 
-ALTER TABLE "messenger"."chats"
+ALTER TABLE "chats"
   ADD CONSTRAINT "chats_created_by_users_id_fk"
-  FOREIGN KEY ("created_by") REFERENCES "messenger"."users"("id") ON DELETE set null ON UPDATE no action;
+  FOREIGN KEY ("created_by") REFERENCES "users"("id") ON DELETE set null ON UPDATE no action;
 
-ALTER TABLE "messenger"."chat_members"
+ALTER TABLE "chat_members"
   ADD CONSTRAINT "chat_members_chat_id_chats_id_fk"
-  FOREIGN KEY ("chat_id") REFERENCES "messenger"."chats"("id") ON DELETE cascade ON UPDATE no action;
+  FOREIGN KEY ("chat_id") REFERENCES "chats"("id") ON DELETE cascade ON UPDATE no action;
 
-ALTER TABLE "messenger"."chat_members"
+ALTER TABLE "chat_members"
   ADD CONSTRAINT "chat_members_user_id_users_id_fk"
-  FOREIGN KEY ("user_id") REFERENCES "messenger"."users"("id") ON DELETE cascade ON UPDATE no action;
+  FOREIGN KEY ("user_id") REFERENCES "users"("id") ON DELETE cascade ON UPDATE no action;
 
-ALTER TABLE "messenger"."messages"
+ALTER TABLE "messages"
   ADD CONSTRAINT "messages_chat_id_chats_id_fk"
-  FOREIGN KEY ("chat_id") REFERENCES "messenger"."chats"("id") ON DELETE cascade ON UPDATE no action;
+  FOREIGN KEY ("chat_id") REFERENCES "chats"("id") ON DELETE cascade ON UPDATE no action;
 
-ALTER TABLE "messenger"."messages"
+ALTER TABLE "messages"
   ADD CONSTRAINT "messages_sender_id_users_id_fk"
-  FOREIGN KEY ("sender_id") REFERENCES "messenger"."users"("id") ON DELETE cascade ON UPDATE no action;
+  FOREIGN KEY ("sender_id") REFERENCES "users"("id") ON DELETE cascade ON UPDATE no action;

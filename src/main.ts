@@ -23,7 +23,7 @@ async function main(): Promise<void> {
     if (env.RUN_MIGRATIONS_ON_START) {
       await runMigrations(env, (message) => app.log.info(message));
     }
-    await assertSchemaUpToDate(database.pool, resolveMigrationsDir(env));
+    await assertSchemaUpToDate(database.pool, resolveMigrationsDir(env), env.DATABASE_SCHEMA, 5);
   } catch (error) {
     app.log.fatal({ err: error }, 'Schema check failed');
     await app.close();

@@ -10,6 +10,7 @@
   "scripts": {
     "dev": "tsx watch --env-file=.env src/main.ts",
     "dev:local": "tsx scripts/dev-local.ts",
+    "verify:isolation": "DATABASE_SCHEMA=messenger_staging tsx scripts/verify-staging-isolation.ts",
     "build": "npm run build:api && npm run build:web",
     "build:api": "tsc -p tsconfig.build.json",
     "build:web": "npm --prefix web run build",

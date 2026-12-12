@@ -18,11 +18,17 @@ export function buildSslOption(env: DatabaseEnv): pg.PoolConfig['ssl'] {
     : { rejectUnauthorized: true };
 }
 
+export function searchPathOption(env: Pick<DatabaseEnv, 'DATABASE_SCHEMA'>): string {
+  // The schema name is validated by assertDatabaseSchema, so quoting is safe.
+  return `-c search_path="${env.DATABASE_SCHEMA}"`;
+}
+
 export function createDatabase(env: DatabaseEnv): DatabaseHandle {
   const pool = new pg.Pool({
     connectionString: env.DATABASE_URL,
     max: env.DATABASE_POOL_MAX,
     ssl: buildSslOption(env),
+    options: searchPathOption(env),
   });
   const db = drizzle(pool, { schema });
   return { db, pool };

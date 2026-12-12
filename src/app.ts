@@ -10,6 +10,7 @@ import Fastify from 'fastify';
 import type { FastifyInstance } from 'fastify';
 import type { Env } from './config/env.js';
 import type { DatabaseHandle } from './db/client.js';
+import { messenger } from './db/schema.js';
 import { readExpectedMigrationCount, resolveMigrationsDir } from './db/schema-check.js';
 import { createAuthService } from './modules/auth/auth.service.js';
 import { registerAuthRoutes } from './modules/auth/auth.routes.js';
@@ -31,6 +32,12 @@ export interface AppDependencies {
 
 export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> {
   const { env, database } = deps;
+
+  if (messenger.schemaName !== env.DATABASE_SCHEMA) {
+    throw new Error(
+      `Schema mismatch: queries target "${messenger.schemaName}" but DATABASE_SCHEMA is "${env.DATABASE_SCHEMA}"`,
+    );
+  }
 
   const app = Fastify({
     logger: {
@@ -108,7 +115,12 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
   const migrationsDir = resolveMigrationsDir(env);
   const expectedMigrationCount = await readExpectedMigrationCount(migrationsDir);
 
-  registerHealthRoutes(app, { pool: database.pool, expectedMigrationCount });
+  registerHealthRoutes(app, {
+    pool: database.pool,
+    schema: env.DATABASE_SCHEMA,
+    expectedMigrationCount,
+    expectedTableCount: 5,
+  });
   registerAuthRoutes(app, { env, auth, authenticate });
   registerChatRoutes(app, { chats, realtime, authenticate });
   registerWsRoutes(app, { jwt, auth, realtime });

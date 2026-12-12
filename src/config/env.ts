@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { DEFAULT_DATABASE_SCHEMA, resolveDatabaseSchema } from '../db/schema-name.js';
 
 const booleanString = z
   .enum(['true', 'false'])
@@ -26,6 +27,10 @@ const envSchema = z.object({
     .string()
     .url()
     .refine((value) => /^postgres(ql)?:\/\//u.test(value), 'must start with postgres:// or postgresql://'),
+  DATABASE_SCHEMA: z
+    .string()
+    .default(DEFAULT_DATABASE_SCHEMA)
+    .transform((value) => resolveDatabaseSchema(value)),
   DATABASE_SSL: booleanString,
   DATABASE_SSL_REJECT_UNAUTHORIZED: z
     .enum(['true', 'false'])
@@ -34,7 +39,7 @@ const envSchema = z.object({
   DATABASE_SSL_CA: z.string().optional(),
   DATABASE_SSL_ALLOW_UNVERIFIED: booleanString,
   DATABASE_POOL_MAX: z.coerce.number().int().min(1).max(50).default(10),
-  MIGRATIONS_DIR: z.string().default('drizzle'),
+  MIGRATIONS_DIR: z.string().default('drizzle/messenger'),
   MIGRATION_LOCK_TIMEOUT_SECONDS: z.coerce.number().int().min(1).max(600).default(60),
   RUN_MIGRATIONS_ON_START: booleanString,
 
@@ -53,6 +58,7 @@ export type Env = z.output<typeof envSchema>;
 export type DatabaseEnv = Pick<
   Env,
   | 'DATABASE_URL'
+  | 'DATABASE_SCHEMA'
   | 'DATABASE_SSL'
   | 'DATABASE_SSL_REJECT_UNAUTHORIZED'
   | 'DATABASE_SSL_CA'

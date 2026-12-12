@@ -1,14 +1,19 @@
 # NEXORA Messenger Roadmap
 
-## Phase 1 — Core messaging (implemented)
+## Phase 1 — Core messaging (implemented, Android and iOS not started)
 
 - Email or phone registration, unique usernames.
 - Argon2id passwords, access JWT, rotating refresh tokens.
 - Multi-device login.
 - Private text chats.
-- Realtime WebSocket delivery.
+- Realtime WebSocket delivery and reconnect.
 - Web UI with four languages and RTL support.
-- Local PGlite verification, unit tests, integration tests, lint, typecheck, build.
+- Schema isolation: `messenger_staging` in staging, `messenger` for production.
+- Local PGlite verification, unit tests, integration tests, lint, typecheck, build,
+  and the `verify:isolation` end-to-end check.
+
+Android and iOS clients are not built. They are not complete until each client is
+built and tested on a device or emulator.
 
 ## Phase 2 — Groups, channels, media, search, push
 

@@ -23,12 +23,14 @@ Not built yet: groups, channels, media, voice messages, stories, calls, bots, pu
 ```text
 src/                 Fastify 5 + TypeScript API and WebSocket
 web/                 React + TypeScript + Vite client
-drizzle/             SQL migrations (new tables in schema "messenger")
+drizzle/messenger/   SQL migrations for the new app (no schema name inside)
+drizzle/*.sql        Old app migrations, unused by this branch
 tests/               Unit and PGlite integration tests
 scripts/dev-local.ts Local PGlite-backed runner
+scripts/verify-staging-isolation.ts  Isolation and end-to-end checks
 ```
 
-The new tables use the PostgreSQL schema `messenger`. The old `public` tables are not modified by this branch.
+The new tables live in the schema named by `DATABASE_SCHEMA`: `messenger_staging` in staging, `messenger` for the future production cutover. Every query is schema-qualified, and the database role used by staging has no rights on `public`. The old `public` tables are not modified by this branch.
 
 ## Local development
 
@@ -70,6 +72,12 @@ npm run build
 
 The integration test uses PGlite, so it does not need an external database.
 
+To check schema isolation and the whole Phase 1 flow (health, readiness, registration, login, chat, message history, WebSocket delivery, WebSocket reconnect) against a simulated legacy database:
+
+```bash
+npm run verify:isolation
+```
+
 ## API
 
 All JSON. Protected routes use `Authorization: Bearer <accessToken>`. The refresh token is also set as an `HttpOnly`, `SameSite=Strict` cookie on web.
@@ -88,7 +96,7 @@ All JSON. Protected routes use `Authorization: Bearer <accessToken>`. The refres
 | POST | `/api/v1/chats/:chatId/messages` | Send a message. Body: `clientMessageId` UUID and `body`. |
 | GET | `/api/v1/ws` | WebSocket. Send `{ "type": "auth", "token": "<accessToken>" }` first. |
 | GET | `/health` | Liveness. |
-| GET | `/ready` | Database and migration status. |
+| GET | `/ready` | Status of the database, the migrations and the app schema, with the schema name in the reply. |
 
 ## Security notes
 
