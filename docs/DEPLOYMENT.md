@@ -26,22 +26,27 @@ Do not add a schema name to a new file in `drizzle/messenger/`. Generate with `n
 
 ## One-time staging database setup
 
-The staging service must not reuse the owner role, because that role can read the legacy tables. Create a limited role and its schema first.
+Render allows one active free database, and `nexora-db` uses that slot. Staging therefore shares the database instance but not the tables: it uses its own role `nexora_staging` and its own schema `messenger_staging`. The role has no rights on `public`.
 
-Run `scripts/staging-db-setup.sql` once, as the database owner:
+Run the setup once, as the database owner. The script needs `ADMIN_DATABASE_URL` (owner connection string) and `STAGING_DB_PASSWORD` (at least 16 characters) in the environment. It never prints the password.
 
 ```bash
-psql "$ADMIN_DATABASE_URL" -v staging_password='<new strong password>' -f scripts/staging-db-setup.sql
+npm run setup:staging-db
 ```
 
 The script:
 
 - creates the login role `nexora_staging` (or resets its password),
 - creates the schema `messenger_staging` owned by `nexora_staging`,
-- revokes every right on `public`, on `messenger`, and on `drizzle` from that role,
-- prints a check that shows how many `public` tables the role can read (must be `0`).
+- revokes every right on `public`, `messenger` and `drizzle` from that role,
+- switches to the staging role and proves that it can read `0` public tables and that a read of `public.users` is denied,
+- prints the staging connection string with a `<password>` placeholder.
 
-Then build the staging connection string from the existing Render URL, with the new user and password, and set `DATABASE_URL` on the staging service.
+If the owner role cannot create roles, the script stops and says so. In that case staging cannot be isolated in a shared database and needs a paid database.
+
+`scripts/staging-db-setup.sql` does the same steps with `psql` if you prefer a shell script.
+
+Then set `DATABASE_URL` on the staging service to that connection string with the real password, and `DATABASE_SCHEMA=messenger_staging`.
 
 ## Staging service
 
