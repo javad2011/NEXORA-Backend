@@ -9,3 +9,5 @@ web/dist/
 coverage/
 screenshots/
 .DS_Store
+
+*.tsbuildinfo
