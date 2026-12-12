@@ -32,9 +32,7 @@ async function main(): Promise<void> {
 
   let shuttingDown = false;
   const shutdown = async (signal: string): Promise<void> => {
-    if (shuttingDown) {
-      return;
-    }
+    if (shuttingDown) return;
     shuttingDown = true;
     app.log.info({ signal }, 'Shutting down');
     await app.close();

@@ -1,222 +1,243 @@
-import { and, eq, isNull, sql } from 'drizzle-orm';
+import { randomUUID } from 'node:crypto';
+import { and, eq, gt, isNull, or } from 'drizzle-orm';
 import type { Env } from '../../config/env.js';
-import type { Database } from '../../db/client.js';
-import { owners, totpRecoveryCodes } from '../../db/schema.js';
-import { decryptString } from '../../security/crypto.js';
+import type { DatabaseHandle } from '../../db/client.js';
+import { sessions, users } from '../../db/schema.js';
+import type { JwtService } from '../../security/jwt.js';
 import type { PasswordHasher } from '../../security/password.js';
-import { hashRecoveryCode } from '../../security/recovery-codes.js';
-import { verifyTotp } from '../../security/totp.js';
-import type { AppError } from '../../shared/errors.js';
-import { badRequest, unauthorized } from '../../shared/errors.js';
-import type { RequestMeta } from '../../shared/request-meta.js';
-import type { AuditService } from '../audit/audit.service.js';
-import type { LoginBody } from './auth.schemas.js';
-import type { SessionService, TokenPair } from './session.service.js';
+import { verifyDummyPassword } from '../../security/password.js';
+import { createRefreshToken, hashToken } from '../../security/tokens.js';
+import { badRequest, conflict, notFound, unauthorized } from '../../shared/errors.js';
+import type { LoginBody, RegisterBody } from './auth.schemas.js';
 
-type Owner = typeof owners.$inferSelect;
+export interface RequestMeta {
+  ipAddress: string;
+  userAgent: string | null;
+}
+
+export interface PublicUser {
+  id: string;
+  username: string;
+  displayName: string;
+  email: string | null;
+  phone: string | null;
+  bio: string | null;
+  locale: string;
+  avatarColor: string;
+  createdAt: string;
+}
+
+export interface AuthResult {
+  accessToken: string;
+  refreshToken: string;
+  expiresIn: number;
+  user: PublicUser;
+}
 
 export interface AuthServiceDeps {
-  db: Database;
-  env: Pick<Env, 'ENCRYPTION_KEY' | 'LOGIN_MAX_FAILURES' | 'LOGIN_LOCKOUT_SECONDS'>;
+  db: DatabaseHandle['db'];
+  env: Pick<
+    Env,
+    | 'ACCESS_TOKEN_TTL_SECONDS'
+    | 'REFRESH_TOKEN_TTL_SECONDS'
+    | 'JWT_ACCESS_SECRET'
+    | 'JWT_ISSUER'
+    | 'JWT_AUDIENCE'
+  >;
   hasher: PasswordHasher;
-  sessions: SessionService;
-  audit: AuditService;
+  jwt: JwtService;
 }
 
-export type AuthService = ReturnType<typeof createAuthService>;
-
-export function totpContext(ownerId: string): string {
-  return `totp:${ownerId}`;
+function toPublicUser(row: typeof users.$inferSelect): PublicUser {
+  return {
+    id: row.id,
+    username: row.username,
+    displayName: row.displayName,
+    email: row.email,
+    phone: row.phone,
+    bio: row.bio,
+    locale: row.locale,
+    avatarColor: row.avatarColor,
+    createdAt: row.createdAt.toISOString(),
+  };
 }
 
-function invalidCredentials(): AppError {
-  return unauthorized('invalid_credentials', 'Invalid credentials');
+function avatarColorFor(username: string): string {
+  const palette = ['#5b8def', '#7c5cff', '#18a999', '#e07a5f', '#d1495b', '#3d5a80', '#8a5a44'];
+  let hash = 0;
+  for (const char of username) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
+  return palette[hash % palette.length] ?? '#5b8def';
 }
 
-export function createAuthService(deps: AuthServiceDeps) {
-  const { db, env, hasher, sessions, audit } = deps;
+export interface AuthService {
+  register(body: RegisterBody, meta: RequestMeta): Promise<AuthResult>;
+  login(body: LoginBody, meta: RequestMeta): Promise<AuthResult>;
+  refresh(token: string, meta: RequestMeta): Promise<AuthResult>;
+  logout(token: string): Promise<void>;
+  me(userId: string): Promise<PublicUser>;
+  sessionActive(userId: string, sessionId: string): Promise<boolean>;
+}
 
-  async function registerFailure(ownerId: string): Promise<void> {
-    await db
-      .update(owners)
-      .set({
-        failedLoginCount: sql`CASE WHEN ${owners.failedLoginCount} + 1 >= ${env.LOGIN_MAX_FAILURES} THEN 0 ELSE ${owners.failedLoginCount} + 1 END`,
-        lockedUntil: sql`CASE WHEN ${owners.failedLoginCount} + 1 >= ${env.LOGIN_MAX_FAILURES} THEN now() + (${env.LOGIN_LOCKOUT_SECONDS}::int * interval '1 second') ELSE ${owners.lockedUntil} END`,
-        updatedAt: new Date(),
+export function createAuthService(deps: AuthServiceDeps): AuthService {
+  const { db, env, hasher, jwt } = deps;
+
+  async function issueSession(userId: string, meta: RequestMeta): Promise<{ refreshToken: string; sessionId: string }> {
+    const refreshToken = createRefreshToken();
+    const expiresAt = new Date(Date.now() + env.REFRESH_TOKEN_TTL_SECONDS * 1000);
+    const inserted = await db
+      .insert(sessions)
+      .values({
+        userId,
+        familyId: randomUUID(),
+        refreshHash: hashToken(refreshToken),
+        userAgent: meta.userAgent,
+        ipAddress: meta.ipAddress,
+        expiresAt,
       })
-      .where(eq(owners.id, ownerId));
+      .returning({ id: sessions.id });
+    const sessionId = inserted[0]?.id;
+    if (!sessionId) throw new Error('Could not create session');
+    return { refreshToken, sessionId };
   }
 
-  async function verifyTotpCode(owner: Owner, code: string): Promise<boolean> {
-    if (!owner.totpSecretEnc) {
-      return false;
-    }
-    const secret = decryptString(owner.totpSecretEnc, env.ENCRYPTION_KEY, totpContext(owner.id));
-    const step = verifyTotp(secret, code);
-    if (step === null) {
-      return false;
-    }
-    const updated = await db
-      .update(owners)
-      .set({ totpLastUsedStep: step })
-      .where(
-        and(
-          eq(owners.id, owner.id),
-          sql`(${owners.totpLastUsedStep} IS NULL OR ${owners.totpLastUsedStep} < ${step})`,
-        ),
-      )
-      .returning({ id: owners.id });
-    return updated.length === 1;
+  async function buildResult(user: typeof users.$inferSelect, meta: RequestMeta): Promise<AuthResult> {
+    const { refreshToken, sessionId } = await issueSession(user.id, meta);
+    const accessToken = await jwt.sign({ userId: user.id, sessionId });
+    return {
+      accessToken,
+      refreshToken,
+      expiresIn: env.ACCESS_TOKEN_TTL_SECONDS,
+      user: toPublicUser(user),
+    };
   }
 
-  async function consumeRecoveryCode(ownerId: string, code: string): Promise<boolean> {
-    const updated = await db
-      .update(totpRecoveryCodes)
-      .set({ usedAt: new Date() })
-      .where(
-        and(
-          eq(totpRecoveryCodes.ownerId, ownerId),
-          eq(totpRecoveryCodes.codeHash, hashRecoveryCode(code)),
-          isNull(totpRecoveryCodes.usedAt),
-        ),
-      )
-      .returning({ id: totpRecoveryCodes.id });
-    return updated.length === 1;
-  }
-
-  async function login(input: LoginBody, meta: RequestMeta): Promise<TokenPair> {
-    const owner = (await db.select().from(owners).where(eq(owners.email, input.email)).limit(1))[0];
-
-    if (!owner) {
-      await hasher.verifyAgainstDummy(input.password);
-      await audit.record({
-        action: 'auth.login_failed',
-        ipAddress: meta.ipAddress,
-        userAgent: meta.userAgent,
-        metadata: { reason: 'unknown_account' },
-      });
-      throw invalidCredentials();
-    }
-
-    if (owner.lockedUntil !== null && owner.lockedUntil.getTime() > Date.now()) {
-      await hasher.verifyAgainstDummy(input.password);
-      await audit.record({
-        action: 'auth.login_failed',
-        ownerId: owner.id,
-        ipAddress: meta.ipAddress,
-        userAgent: meta.userAgent,
-        metadata: { reason: 'locked' },
-      });
-      throw invalidCredentials();
-    }
-
-    const passwordValid = await hasher.verify(owner.passwordHash, input.password);
-    if (!passwordValid) {
-      await registerFailure(owner.id);
-      await audit.record({
-        action: 'auth.login_failed',
-        ownerId: owner.id,
-        ipAddress: meta.ipAddress,
-        userAgent: meta.userAgent,
-        metadata: { reason: 'bad_password' },
-      });
-      throw invalidCredentials();
-    }
-
-    if (owner.totpEnabled) {
-      if (input.totpCode === undefined && input.recoveryCode === undefined) {
-        throw unauthorized('totp_required', 'A second factor is required');
+  return {
+    async register(body, meta) {
+      const existing = await db
+        .select({ id: users.id })
+        .from(users)
+        .where(
+          or(
+            eq(users.username, body.username),
+            body.email ? eq(users.email, body.email) : undefined,
+            body.phone ? eq(users.phone, body.phone) : undefined,
+          ),
+        )
+        .limit(1);
+      if (existing.length > 0) {
+        throw conflict('account_exists', 'That username, email, or phone number is already in use');
       }
-      const secondFactorValid =
-        input.totpCode !== undefined
-          ? await verifyTotpCode(owner, input.totpCode)
-          : await consumeRecoveryCode(owner.id, input.recoveryCode ?? '');
-      if (!secondFactorValid) {
-        await registerFailure(owner.id);
-        await audit.record({
-          action: 'auth.login_failed',
-          ownerId: owner.id,
-          ipAddress: meta.ipAddress,
-          userAgent: meta.userAgent,
-          metadata: { reason: 'bad_second_factor' },
-        });
-        throw invalidCredentials();
+      const passwordHash = await hasher.hash(body.password);
+      const inserted = await db
+        .insert(users)
+        .values({
+          username: body.username,
+          email: body.email ?? null,
+          phone: body.phone ?? null,
+          passwordHash,
+          displayName: body.displayName,
+          locale: body.locale,
+          avatarColor: avatarColorFor(body.username),
+        })
+        .returning();
+      const user = inserted[0];
+      if (!user) throw new Error('Could not create user');
+      return buildResult(user, meta);
+    },
+
+    async login(body, meta) {
+      const identifier = body.identifier.trim().toLowerCase();
+      const found = await db
+        .select()
+        .from(users)
+        .where(or(eq(users.username, identifier), eq(users.email, identifier), eq(users.phone, body.identifier.trim())))
+        .limit(1);
+      const user = found[0];
+      if (!user) {
+        await verifyDummyPassword(hasher, body.password);
+        throw unauthorized('invalid_credentials', 'Invalid login details');
       }
-      if (input.recoveryCode !== undefined) {
-        await audit.record({
-          action: 'auth.recovery_code_used',
-          ownerId: owner.id,
-          ipAddress: meta.ipAddress,
-          userAgent: meta.userAgent,
-        });
-      }
-    }
+      const valid = await hasher.verify(user.passwordHash, body.password);
+      if (!valid) throw unauthorized('invalid_credentials', 'Invalid login details');
+      await db.update(users).set({ lastSeenAt: new Date() }).where(eq(users.id, user.id));
+      return buildResult(user, meta);
+    },
 
-    await db
-      .update(owners)
-      .set({ failedLoginCount: 0, lockedUntil: null, updatedAt: new Date() })
-      .where(eq(owners.id, owner.id));
+    async refresh(token, meta) {
+      const tokenHash = hashToken(token);
+      const found = await db
+        .select()
+        .from(sessions)
+        .where(
+          and(
+            eq(sessions.refreshHash, tokenHash),
+            isNull(sessions.revokedAt),
+            gt(sessions.expiresAt, new Date()),
+          ),
+        )
+        .limit(1);
+      const session = found[0];
+      if (!session) throw unauthorized('invalid_refresh', 'Session expired. Sign in again.');
 
-    const tokens = await sessions.issue(owner.id, meta);
-    await audit.record({
-      action: 'auth.login_succeeded',
-      ownerId: owner.id,
-      ipAddress: meta.ipAddress,
-      userAgent: meta.userAgent,
-    });
-    return tokens;
-  }
+      const userRows = await db.select().from(users).where(eq(users.id, session.userId)).limit(1);
+      const user = userRows[0];
+      if (!user) throw unauthorized('invalid_refresh', 'Session expired. Sign in again.');
 
-  async function getProfile(ownerId: string) {
-    const owner = (
+      const nextToken = createRefreshToken();
+      const expiresAt = new Date(Date.now() + env.REFRESH_TOKEN_TTL_SECONDS * 1000);
       await db
-        .select({ id: owners.id, email: owners.email, totpEnabled: owners.totpEnabled, createdAt: owners.createdAt })
-        .from(owners)
-        .where(eq(owners.id, ownerId))
-        .limit(1)
-    )[0];
-    if (!owner) {
-      throw unauthorized();
-    }
-    return { id: owner.id, email: owner.email, totpEnabled: owner.totpEnabled, createdAt: owner.createdAt.toISOString() };
-  }
+        .update(sessions)
+        .set({
+          refreshHash: hashToken(nextToken),
+          expiresAt,
+          lastUsedAt: new Date(),
+          userAgent: meta.userAgent,
+          ipAddress: meta.ipAddress,
+        })
+        .where(eq(sessions.id, session.id));
+      const accessToken = await jwt.sign({ userId: user.id, sessionId: session.id });
+      return {
+        accessToken,
+        refreshToken: nextToken,
+        expiresIn: env.ACCESS_TOKEN_TTL_SECONDS,
+        user: toPublicUser(user),
+      };
+    },
 
-  async function changePassword(
-    ownerId: string,
-    input: { currentPassword: string; newPassword: string },
-    meta: RequestMeta,
-  ): Promise<void> {
-    const owner = (await db.select().from(owners).where(eq(owners.id, ownerId)).limit(1))[0];
-    if (!owner) {
-      throw unauthorized();
-    }
+    async logout(token) {
+      await db
+        .update(sessions)
+        .set({ revokedAt: new Date() })
+        .where(eq(sessions.refreshHash, hashToken(token)));
+    },
 
-    if (!(await hasher.verify(owner.passwordHash, input.currentPassword))) {
-      await audit.record({
-        action: 'auth.password_change_failed',
-        ownerId,
-        ipAddress: meta.ipAddress,
-        userAgent: meta.userAgent,
-        metadata: { reason: 'bad_current_password' },
-      });
-      throw badRequest('invalid_current_password', 'Current password is incorrect');
-    }
+    async me(userId) {
+      const found = await db.select().from(users).where(eq(users.id, userId)).limit(1);
+      const user = found[0];
+      if (!user) throw notFound('User not found');
+      return toPublicUser(user);
+    },
 
-    if (await hasher.verify(owner.passwordHash, input.newPassword)) {
-      throw badRequest('password_unchanged', 'The new password must be different from the current one');
-    }
+    async sessionActive(userId, sessionId) {
+      const found = await db
+        .select({ id: sessions.id })
+        .from(sessions)
+        .where(
+          and(
+            eq(sessions.id, sessionId),
+            eq(sessions.userId, userId),
+            isNull(sessions.revokedAt),
+            gt(sessions.expiresAt, new Date()),
+          ),
+        )
+        .limit(1);
+      return found.length > 0;
+    },
+  };
+}
 
-    const passwordHash = await hasher.hash(input.newPassword);
-    await db.update(owners).set({ passwordHash, updatedAt: new Date() }).where(eq(owners.id, ownerId));
-    // Every existing session is invalidated: a stolen refresh token stops working.
-    await sessions.revokeAllForOwner(ownerId);
-    await audit.record({
-      action: 'auth.password_changed',
-      ownerId,
-      ipAddress: meta.ipAddress,
-      userAgent: meta.userAgent,
-    });
-  }
-
-  return { login, getProfile, changePassword };
+export function assertIdentifier(value: string): string {
+  const trimmed = value.trim();
+  if (!trimmed) throw badRequest('invalid_identifier', 'Enter a username, email, or phone number');
+  return trimmed;
 }

@@ -3,13 +3,11 @@ name: CI
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, rebuild/nexora-messenger]
 
-# Least privilege: the workflow only reads the repository.
 permissions:
   contents: read
 
-# A new push to the same branch cancels the older run.
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -17,7 +15,7 @@ concurrency:
 jobs:
   verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     services:
       postgres:
         image: postgres:16-alpine
@@ -41,9 +39,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 20
-      - name: Install dependencies
-        run: |
-          if [ -f package-lock.json ]; then npm ci; else npm install --no-audit --no-fund; fi
+      - name: Install backend
+        run: npm ci
+      - name: Install web
+        run: npm --prefix web ci
       - name: Lint
         run: npm run lint
       - name: Typecheck

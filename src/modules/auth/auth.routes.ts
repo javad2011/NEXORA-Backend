@@ -1,24 +1,41 @@
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Env } from '../../config/env.js';
-import { protectedRoute, requireAuth } from '../../plugins/auth-guard.js';
+import { requireAuth } from '../../plugins/auth-guard.js';
 import type { AuthGuard } from '../../plugins/auth-guard.js';
-import { getRequestMeta } from '../../shared/request-meta.js';
-import {
-  changePasswordBodySchema,
-  loginBodySchema,
-  refreshBodySchema,
-  totpConfirmBodySchema,
-} from './auth.schemas.js';
-import type { AuthService } from './auth.service.js';
-import type { SessionService } from './session.service.js';
-import type { TotpService } from './totp.service.js';
+import type { AuthService, RequestMeta } from './auth.service.js';
+import { loginBodySchema, refreshBodySchema, registerBodySchema } from './auth.schemas.js';
+
+const REFRESH_COOKIE = 'nexora_refresh';
 
 export interface AuthRoutesDeps {
-  env: Pick<Env, 'AUTH_RATE_LIMIT_MAX' | 'RATE_LIMIT_WINDOW_SECONDS'>;
+  env: Pick<
+    Env,
+    'NODE_ENV' | 'AUTH_RATE_LIMIT_MAX' | 'RATE_LIMIT_WINDOW_SECONDS' | 'REFRESH_TOKEN_TTL_SECONDS'
+  >;
   auth: AuthService;
-  sessions: SessionService;
-  totp: TotpService;
   authenticate: AuthGuard;
+}
+
+function meta(request: FastifyRequest): RequestMeta {
+  const userAgent = request.headers['user-agent'];
+  return {
+    ipAddress: request.clientIp || request.ip,
+    userAgent: typeof userAgent === 'string' ? userAgent : null,
+  };
+}
+
+function setRefreshCookie(reply: FastifyReply, token: string, deps: AuthRoutesDeps): void {
+  reply.setCookie(REFRESH_COOKIE, token, {
+    httpOnly: true,
+    sameSite: 'strict',
+    secure: deps.env.NODE_ENV === 'production',
+    path: '/api/v1/auth',
+    maxAge: deps.env.REFRESH_TOKEN_TTL_SECONDS,
+  });
+}
+
+function clearRefreshCookie(reply: FastifyReply): void {
+  reply.clearCookie(REFRESH_COOKIE, { path: '/api/v1/auth' });
 }
 
 export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): void {
@@ -26,44 +43,41 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
     rateLimit: { max: deps.env.AUTH_RATE_LIMIT_MAX, timeWindow: deps.env.RATE_LIMIT_WINDOW_SECONDS * 1000 },
   };
 
+  app.post('/api/v1/auth/register', { config: strictLimit }, async (request, reply) => {
+    const body = registerBodySchema.parse(request.body);
+    const result = await deps.auth.register(body, meta(request));
+    setRefreshCookie(reply, result.refreshToken, deps);
+    return reply.status(201).send(result);
+  });
+
   app.post('/api/v1/auth/login', { config: strictLimit }, async (request, reply) => {
     const body = loginBodySchema.parse(request.body);
-    const tokens = await deps.auth.login(body, getRequestMeta(request));
-    return reply.send(tokens);
+    const result = await deps.auth.login(body, meta(request));
+    setRefreshCookie(reply, result.refreshToken, deps);
+    return reply.send(result);
   });
 
   app.post('/api/v1/auth/refresh', { config: strictLimit }, async (request, reply) => {
-    const body = refreshBodySchema.parse(request.body);
-    const tokens = await deps.sessions.rotate(body.refreshToken, getRequestMeta(request));
-    return reply.send(tokens);
+    const body = refreshBodySchema.parse(request.body ?? {});
+    const token = request.cookies[REFRESH_COOKIE] ?? body.refreshToken;
+    if (!token) {
+      return reply.status(401).send({ error: { code: 'invalid_refresh', message: 'Session expired. Sign in again.' } });
+    }
+    const result = await deps.auth.refresh(token, meta(request));
+    setRefreshCookie(reply, result.refreshToken, deps);
+    return reply.send(result);
   });
 
   app.post('/api/v1/auth/logout', { config: strictLimit }, async (request, reply) => {
-    const body = refreshBodySchema.parse(request.body);
-    await deps.sessions.revokeByRefreshToken(body.refreshToken, getRequestMeta(request));
+    const body = refreshBodySchema.parse(request.body ?? {});
+    const token = request.cookies[REFRESH_COOKIE] ?? body.refreshToken;
+    if (token) await deps.auth.logout(token);
+    clearRefreshCookie(reply);
     return reply.status(204).send();
   });
 
-  app.post('/api/v1/auth/password', protectedRoute(deps.authenticate, strictLimit), async (request, reply) => {
-    const { ownerId } = requireAuth(request);
-    const body = changePasswordBodySchema.parse(request.body);
-    await deps.auth.changePassword(ownerId, body, getRequestMeta(request));
-    return reply.status(204).send();
-  });
-
-  app.get('/api/v1/auth/me', protectedRoute(deps.authenticate), async (request) => {
-    const { ownerId } = requireAuth(request);
-    return deps.auth.getProfile(ownerId);
-  });
-
-  app.post('/api/v1/auth/2fa/setup', protectedRoute(deps.authenticate, strictLimit), async (request) => {
-    const { ownerId } = requireAuth(request);
-    return deps.totp.beginSetup(ownerId, getRequestMeta(request));
-  });
-
-  app.post('/api/v1/auth/2fa/verify', protectedRoute(deps.authenticate, strictLimit), async (request) => {
-    const { ownerId } = requireAuth(request);
-    const body = totpConfirmBodySchema.parse(request.body);
-    return deps.totp.confirmSetup(ownerId, body.code, getRequestMeta(request));
+  app.get('/api/v1/auth/me', { preHandler: deps.authenticate, config: { requireAuth: true } }, async (request) => {
+    const { userId } = requireAuth(request);
+    return { user: await deps.auth.me(userId) };
   });
 }

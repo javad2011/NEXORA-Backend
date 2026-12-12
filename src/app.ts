@@ -1,34 +1,28 @@
+import cookie from '@fastify/cookie';
 import cors from '@fastify/cors';
-import websocket from '@fastify/websocket';
 import helmet from '@fastify/helmet';
 import rateLimit from '@fastify/rate-limit';
 import fastifyStatic from '@fastify/static';
+import websocket from '@fastify/websocket';
+import { existsSync } from 'node:fs';
 import path from 'node:path';
 import Fastify from 'fastify';
 import type { FastifyInstance } from 'fastify';
 import type { Env } from './config/env.js';
 import type { DatabaseHandle } from './db/client.js';
 import { readExpectedMigrationCount, resolveMigrationsDir } from './db/schema-check.js';
-import { createAuditService } from './modules/audit/audit.service.js';
-import { registerAuthRoutes } from './modules/auth/auth.routes.js';
 import { createAuthService } from './modules/auth/auth.service.js';
-import { createSessionService } from './modules/auth/session.service.js';
-import { createTotpService } from './modules/auth/totp.service.js';
-import { registerBootstrapRoutes } from './modules/bootstrap/bootstrap.routes.js';
-import { registerDeviceRoutes } from './modules/devices/device.routes.js';
-import { createDeviceService } from './modules/devices/device.service.js';
-import { createDeviceEventBus } from './modules/devices/event-bus.js';
-import { createWsConnectionPool } from './modules/devices/ws-connections.js';
-import { createBootstrapService } from './modules/bootstrap/bootstrap.service.js';
-import { createOwnerSignupMailer } from './lib/mailer/owner-signup.js';
+import { registerAuthRoutes } from './modules/auth/auth.routes.js';
+import { createChatService } from './modules/chat/chat.service.js';
+import { registerChatRoutes } from './modules/chat/chat.routes.js';
+import { createRealtimeHub } from './modules/chat/realtime.js';
+import { registerWsRoutes } from './modules/chat/ws.routes.js';
 import { registerHealthRoutes } from './modules/health/health.routes.js';
 import { createAuthGuard } from './plugins/auth-guard.js';
 import { registerErrorHandlers } from './plugins/error-handler.js';
 import { createJwtService } from './security/jwt.js';
 import { createPasswordHasher } from './security/password.js';
-import { resolveClientIp } from './shared/client-ip.js';
 import { AppError } from './shared/errors.js';
-import type { RouteRecord } from './shared/route-registry.js';
 
 export interface AppDependencies {
   env: Env;
@@ -41,59 +35,55 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
   const app = Fastify({
     logger: {
       level: env.LOG_LEVEL,
-      redact: ['req.headers.authorization', 'req.headers["x-bootstrap-token"]', 'req.headers.cookie'],
+      redact: ['req.headers.authorization', 'req.headers.cookie'],
     },
-    // Trust one hop: the Render or nginx proxy in front of the app. A bare `true` would
-    // trust client-supplied X-Forwarded-For entries, which would let a caller spoof the IP.
     trustProxy: env.TRUST_PROXY ? (_address: string, hop: number) => hop < 1 : false,
     bodyLimit: env.BODY_LIMIT_BYTES,
     requestIdHeader: 'x-request-id',
   });
 
-  const routeRegistry: RouteRecord[] = [];
-  app.decorate('routeRegistry', routeRegistry);
   app.decorateRequest('auth', null);
   app.decorateRequest('clientIp', '');
   app.addHook('onRequest', async (request) => {
-    request.clientIp = resolveClientIp(request, env.TRUSTED_CLIENT_IP_HEADER);
+    request.clientIp = request.ip;
   });
-  app.addHook('onRoute', (route) => {
-    const methods = Array.isArray(route.method) ? route.method : [route.method];
-    routeRegistry.push({
-      methods: methods.map((method) => String(method)),
-      url: route.url,
-      requireAuth: route.config?.requireAuth === true,
-    });
-  });
-
-  app.addHook('onSend', async (_request, reply, payload) => {
-    // The console is small and hashed; it should not be re-sent on every load,
-    // but it also must not come from a stale cache after a deploy.
-    reply.header('cache-control', 'no-store');
+  app.addHook('onSend', async (request, reply, payload) => {
+    if (request.url.startsWith('/api/')) reply.header('cache-control', 'no-store');
     return payload;
   });
 
-  await app.register(helmet);
-  await app.register(websocket);
+  await app.register(cookie);
+  await app.register(helmet, {
+    contentSecurityPolicy: {
+      directives: {
+        defaultSrc: ["'self'"],
+        scriptSrc: ["'self'"],
+        styleSrc: ["'self'", "'unsafe-inline'"],
+        imgSrc: ["'self'", 'data:', 'blob:'],
+        connectSrc: ["'self'", 'ws:', 'wss:'],
+        mediaSrc: ["'self'", 'blob:'],
+        fontSrc: ["'self'", 'data:'],
+      },
+    },
+  });
   await app.register(cors, {
     origin: env.ALLOWED_ORIGINS.length > 0 ? env.ALLOWED_ORIGINS : false,
     methods: ['GET', 'POST', 'PATCH', 'DELETE'],
-    allowedHeaders: ['content-type', 'authorization', 'x-device-token', 'x-bootstrap-token', 'x-request-id'],
+    allowedHeaders: ['content-type', 'authorization', 'x-request-id'],
+    credentials: true,
   });
   await app.register(rateLimit, {
     global: true,
     max: env.RATE_LIMIT_GLOBAL_MAX,
     timeWindow: env.RATE_LIMIT_WINDOW_SECONDS * 1000,
-    // One bucket per real client, not per proxy.
     keyGenerator: (request) => request.clientIp || request.ip,
     errorResponseBuilder: (_request, context) =>
       new AppError(429, 'rate_limited', `Rate limit exceeded, retry in ${context.after}`),
   });
+  await app.register(websocket);
 
   registerErrorHandlers(app);
 
-  const { db, pool } = database;
-  const audit = createAuditService(db);
   const hasher = createPasswordHasher({
     memoryCost: env.ARGON2_MEMORY_KIB,
     timeCost: env.ARGON2_TIME_COST,
@@ -105,45 +95,45 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
     audience: env.JWT_AUDIENCE,
     accessTtlSeconds: env.ACCESS_TOKEN_TTL_SECONDS,
   });
-  const sessions = createSessionService({ db, jwt, audit, env });
-  const auth = createAuthService({ db, env, hasher, sessions, audit });
-  const totp = createTotpService({ db, env, audit });
-  const ownerMailer = createOwnerSignupMailer({
-    apiKey: env.ONESEND_KEY,
-    enabled: env.ONESEND_SIGNUP_EMAILS_ENABLED,
-    logger: app.log,
+  const auth = createAuthService({
+    db: database.db,
+    env,
+    hasher,
+    jwt,
   });
-  const bootstrap = createBootstrapService({ db, env, hasher, audit, sessions, ownerMailer });
-  const bus = createDeviceEventBus();
-  const devices = createDeviceService({ db, env, audit, bus });
-  const wsPool = createWsConnectionPool();
-  const authenticate = createAuthGuard({ jwt, sessions });
-
-  const sweeper = setInterval(() => {
-    void devices.sweepPresence().catch((error) => app.log.warn({ err: error }, 'presence sweep failed'));
-  }, 15_000);
-  sweeper.unref();
-  app.addHook('onClose', async () => {
-    clearInterval(sweeper);
-  });
+  const chats = createChatService(database.db);
+  const realtime = createRealtimeHub();
+  const authenticate = createAuthGuard({ jwt, auth });
 
   const migrationsDir = resolveMigrationsDir(env);
   const expectedMigrationCount = await readExpectedMigrationCount(migrationsDir);
 
-  registerHealthRoutes(app, { pool, expectedMigrationCount });
-  registerBootstrapRoutes(app, { env, bootstrap });
-  registerAuthRoutes(app, { env, auth, sessions, totp, authenticate });
-  registerDeviceRoutes(app, { env, devices, bus, authenticate, wsPool });
+  registerHealthRoutes(app, { pool: database.pool, expectedMigrationCount });
+  registerAuthRoutes(app, { env, auth, authenticate });
+  registerChatRoutes(app, { chats, realtime, authenticate });
+  registerWsRoutes(app, { jwt, auth, realtime });
 
-  app.get('/', async (_request, reply) => reply.redirect('/dashboard/', 302));
-  await app.register(fastifyStatic, {
-    root: path.join(process.cwd(), 'dashboard'),
-    prefix: '/dashboard/',
-    index: ['index.html'],
-  });
+  const webRoot = path.join(process.cwd(), 'web', 'dist');
+  if (existsSync(webRoot)) {
+    await app.register(fastifyStatic, {
+      root: webRoot,
+      prefix: '/',
+      index: ['index.html'],
+    });
+    app.setNotFoundHandler((request, reply) => {
+      if (request.method === 'GET' && !request.url.startsWith('/api/')) {
+        return reply.sendFile('index.html');
+      }
+      return reply.status(404).send({ error: { code: 'not_found', message: 'Route not found' } });
+    });
+  } else {
+    app.setNotFoundHandler((request, reply) => {
+      return reply.status(404).send({ error: { code: 'not_found', message: 'Route not found' } });
+    });
+  }
 
   app.addHook('onClose', async () => {
-    await pool.end();
+    await database.pool.end();
   });
 
   return app;

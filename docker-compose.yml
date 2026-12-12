@@ -1,4 +1,4 @@
-name: nexora-backend
+name: nexora-messenger
 
 services:
   db:
@@ -10,7 +10,7 @@ services:
     ports:
       - "127.0.0.1:5432:5432"
     volumes:
-      - nexora-db-data:/var/lib/postgresql/data
+      - nexora-messenger-db-data:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U nexora -d nexora"]
       interval: 5s
@@ -56,13 +56,9 @@ services:
       NODE_ENV: production
     ports:
       - "127.0.0.1:3000:3000"
-    security_opt:
-      - no-new-privileges:true
-    cap_drop:
-      - ALL
     depends_on:
       db:
         condition: service_healthy
 
 volumes:
-  nexora-db-data:
+  nexora-messenger-db-data:

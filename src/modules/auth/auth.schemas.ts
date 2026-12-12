@@ -1,45 +1,50 @@
 import { z } from 'zod';
 
-export const emailSchema = z.string().trim().toLowerCase().email().max(254);
+export const usernameSchema = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .min(3)
+  .max(24)
+  .regex(/^[a-z0-9_]+$/u, 'Use 3-24 lowercase letters, digits or underscores');
 
-export const newPasswordSchema = z.string().min(12).max(128);
+export const displayNameSchema = z.string().trim().min(1).max(60);
 
-export const bootstrapBodySchema = z
+export const passwordSchema = z.string().min(12).max(200);
+
+export const registerBodySchema = z
   .object({
-    email: emailSchema,
-    password: newPasswordSchema,
+    username: usernameSchema,
+    email: z.string().trim().toLowerCase().email().max(254).optional(),
+    phone: z
+      .string()
+      .trim()
+      .max(32)
+      .regex(/^\+?[0-9 ()-]{7,32}$/u, 'Use a valid phone number')
+      .optional(),
+    password: passwordSchema,
+    displayName: displayNameSchema,
+    locale: z.enum(['en', 'fa', 'ar', 'es']).default('en'),
   })
-  .strict();
+  .strict()
+  .refine((body) => Boolean(body.email || body.phone), {
+    message: 'Provide an email address or a phone number',
+    path: ['email'],
+  });
 
 export const loginBodySchema = z
   .object({
-    email: emailSchema,
-    password: z.string().min(1).max(128),
-    totpCode: z.string().regex(/^\d{6}$/u).optional(),
-    recoveryCode: z.string().min(8).max(40).optional(),
-  })
-  .strict()
-  .refine((value) => !(value.totpCode !== undefined && value.recoveryCode !== undefined), {
-    message: 'Provide either totpCode or recoveryCode, not both',
-  });
-
-export const changePasswordBodySchema = z
-  .object({
-    currentPassword: z.string().min(1).max(128),
-    newPassword: newPasswordSchema,
+    identifier: z.string().trim().min(3).max(254),
+    password: z.string().min(1).max(200),
   })
   .strict();
 
 export const refreshBodySchema = z
   .object({
-    refreshToken: z.string().min(20).max(200),
+    refreshToken: z.string().trim().min(20).max(200).optional(),
   })
-  .strict();
+  .strict()
+  .default({});
 
-export const totpConfirmBodySchema = z
-  .object({
-    code: z.string().regex(/^\d{6}$/u),
-  })
-  .strict();
-
+export type RegisterBody = z.output<typeof registerBodySchema>;
 export type LoginBody = z.output<typeof loginBodySchema>;

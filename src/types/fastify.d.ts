@@ -1,12 +1,8 @@
-import type { RouteRecord } from '../shared/route-registry.js';
+import type { AccessClaims } from '../security/jwt.js';
 
 declare module 'fastify' {
-  interface FastifyInstance {
-    routeRegistry: RouteRecord[];
-  }
-
   interface FastifyRequest {
-    auth: { ownerId: string; sessionId: string } | null;
+    auth: AccessClaims | null;
     clientIp: string;
   }
 

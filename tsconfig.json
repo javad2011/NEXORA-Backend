@@ -4,16 +4,14 @@
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
     "lib": ["ES2022"],
-    "types": ["node"],
     "strict": true,
-    "noImplicitOverride": true,
-    "noFallthroughCasesInSwitch": true,
+    "noUncheckedIndexedAccess": true,
     "esModuleInterop": true,
-    "skipLibCheck": true,
     "forceConsistentCasingInFileNames": true,
+    "skipLibCheck": true,
     "resolveJsonModule": true,
-    "sourceMap": true
+    "types": ["node"],
+    "noEmit": true
   },
-  "include": ["src", "scripts", "tests", "vitest.config.ts", "drizzle.config.ts"],
-  "exclude": ["node_modules", "dist", "src/webhooks", "scripts"]
+  "include": ["src/**/*.ts", "tests/**/*.ts", "vitest.config.ts", "drizzle.config.ts"]
 }

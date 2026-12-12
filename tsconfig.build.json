@@ -1,9 +1,12 @@
 {
   "extends": "./tsconfig.json",
   "compilerOptions": {
+    "noEmit": false,
+    "outDir": "dist",
     "rootDir": "src",
-    "outDir": "dist"
+    "declaration": false,
+    "sourceMap": true
   },
-  "include": ["src"],
-  "exclude": ["tests", "node_modules", "dist", "src/webhooks", "scripts"]
+  "include": ["src/**/*.ts"],
+  "exclude": ["tests"]
 }

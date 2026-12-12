@@ -1,11 +1,7 @@
 node_modules
+web/node_modules
 dist
-coverage
+web/dist
 .git
-.github
 .env
-.env.*
-!.env.example
-tests
-docs
-*.md
+*.log

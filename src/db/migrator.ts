@@ -2,12 +2,10 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import pg from 'pg';
 import type { DatabaseEnv } from '../config/env.js';
-import { buildSslOption, resolveConnectionString } from './client.js';
+import { buildSslOption } from './client.js';
 import { resolveMigrationsDir } from './schema-check.js';
 
-export const MIGRATION_LOCK_KEY = '7261948301';
-
-const POLL_INTERVAL_MS = 500;
+export const MIGRATION_LOCK_KEY = '7261948302';
 
 function sleep(milliseconds: number): Promise<void> {
   return new Promise((resolve) => {
@@ -21,20 +19,18 @@ async function acquireLock(client: pg.Client, timeoutSeconds: number): Promise<v
     const result = await client.query<{ locked: boolean }>('select pg_try_advisory_lock($1::bigint) as locked', [
       MIGRATION_LOCK_KEY,
     ]);
-    if (result.rows[0]?.locked) {
-      return;
-    }
+    if (result.rows[0]?.locked) return;
     if (Date.now() >= deadline) {
       throw new Error(`Timed out after ${timeoutSeconds}s waiting for the migration lock`);
     }
-    await sleep(POLL_INTERVAL_MS);
+    await sleep(500);
   }
 }
 
 export async function runMigrations(env: DatabaseEnv, log: (message: string) => void = () => undefined): Promise<void> {
   const migrationsDir = resolveMigrationsDir(env);
   const client = new pg.Client({
-    connectionString: resolveConnectionString(env),
+    connectionString: env.DATABASE_URL,
     ssl: buildSslOption(env),
   });
   await client.connect();
